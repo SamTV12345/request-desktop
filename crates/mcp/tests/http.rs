@@ -175,7 +175,7 @@ fn a_client_can_initialize_list_tools_book_time_and_read_it_back() {
     assert_eq!(names.len(), 10, "{names:?}");
     assert!(names.contains(&"log_time"));
 
-    // Book a block that ended a minute ago, so it is neither future nor over-long.
+    // Book the hour that ends now, so it is neither future nor over-long.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -184,7 +184,7 @@ fn a_client_can_initialize_list_tools_book_time_and_read_it_back() {
         &session,
         &call(
             "log_time",
-            json!({"task": "http transport", "started_at": now - 3660, "stopped_at": now - 60}),
+            json!({"task": "http transport", "started_at": now - 3600, "stopped_at": now}),
         ),
     );
     let text = booked["result"]["content"][0]["text"].as_str().unwrap();
@@ -195,6 +195,13 @@ fn a_client_can_initialize_list_tools_book_time_and_read_it_back() {
     let summary = live.rpc(&session, &call("summary", json!({})));
     let text = summary["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("http transport"), "{text}");
+    // The whole hour from the entry, not from today's summary: just after midnight
+    // most of it belongs to yesterday.
+    let listed = live.rpc(
+        &session,
+        &call("list_entries", json!({"search": "http transport"})),
+    );
+    let text = listed["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("1h 00m"), "{text}");
 
     // It really went into the temporary file, not into the app's database.

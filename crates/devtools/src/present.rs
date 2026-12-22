@@ -72,6 +72,7 @@ pub fn value_rows<'a>(tool: &str, output: &'a str) -> Option<Vec<ValueRow<'a>>> 
             .filter(|l| !l.trim().is_empty())
             .map(value_row)
             .collect();
+        let rows = lone_lines(rows);
         return rows
             .iter()
             .any(|r| matches!(r, ValueRow::Value { .. }))
@@ -90,6 +91,30 @@ pub fn value_rows<'a>(tool: &str, output: &'a str) -> Option<Vec<ValueRow<'a>>> 
                 .then_some(ValueRow::Value { label, value })
         })
         .collect()
+}
+
+/// A heading with a single line under it is a label and its value, broken over two
+/// lines: `Generated ObjectId:` and the id. As a value it can be copied.
+fn lone_lines(rows: Vec<ValueRow<'_>>) -> Vec<ValueRow<'_>> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        let ends = matches!(rows.get(i + 2), None | Some(ValueRow::Heading(_)));
+        match (rows[i], rows.get(i + 1)) {
+            (ValueRow::Heading(label), Some(ValueRow::Note(value))) if ends => {
+                out.push(ValueRow::Value {
+                    label,
+                    value: value.trim(),
+                });
+                i += 2;
+            }
+            (row, _) => {
+                out.push(row);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 fn value_row(line: &str) -> ValueRow<'_> {
@@ -319,6 +344,25 @@ mod tests {
             value: "d41d8cd98f00b204e9800998ecf8427e",
         }));
         assert_eq!(rows.len(), out.lines().count());
+    }
+
+    #[test]
+    fn a_heading_over_one_line_is_a_value() {
+        assert_eq!(
+            value_rows("ttl-calculator", "Id:\nabc\n\nMore:\na: 1\nfree text\n"),
+            Some(vec![
+                ValueRow::Value {
+                    label: "Id",
+                    value: "abc"
+                },
+                ValueRow::Heading("More"),
+                ValueRow::Value {
+                    label: "a",
+                    value: "1"
+                },
+                ValueRow::Note("free text"),
+            ])
+        );
     }
 
     #[test]

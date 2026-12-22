@@ -15,6 +15,18 @@ pub(crate) use rp_ui::data::{Chip, MetaRow, label_cell};
 pub(crate) use rp_ui::feedback::{Note, NoteKind};
 pub(crate) use rp_ui::layout::header;
 
+/// The title and subtitle of a pane, as the registry's tool is called on screen.
+fn tool_header(t: rp_ui::theme::Theme, id: &str, cx: &App) -> gpui::Div {
+    let (name, description) = match rp_devtools::find(id) {
+        Some(tool) => (
+            crate::tool_text::name(cx, tool),
+            crate::tool_text::description(cx, tool),
+        ),
+        None => ("", ""),
+    };
+    header(t, name, description)
+}
+
 mod base64_file;
 mod bcrypt;
 mod chmod;
@@ -22,6 +34,7 @@ mod chronometer;
 mod device_info;
 mod emoji_picker;
 mod keycode;
+mod pdf_signature;
 
 /// Tools that have a bespoke pane here. The sidebar uses this to mark the ones
 /// that do not, so a user is not invited to click something inert.
@@ -31,6 +44,7 @@ pub const HAS_PANE: &[&str] = &[
     "device-information",
     "emoji-picker",
     "keycode-info",
+    "pdf-signature-checker",
 ];
 
 /// Build the bespoke pane for `id`, if one exists.
@@ -49,6 +63,7 @@ pub fn pane(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         "device-information" => Some(cx.new(device_info::Pane::new).into()),
         "emoji-picker" => Some(cx.new(emoji_picker::Pane::new).into()),
         "keycode-info" => Some(cx.new(|cx| keycode::Pane::new(window, cx)).into()),
+        "pdf-signature-checker" => Some(cx.new(pdf_signature::Pane::new).into()),
         _ => None,
     }
 }
@@ -63,23 +78,16 @@ pub fn pane(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyView> {
 /// Why a `Kind::Custom` tool has no pane, for the ones that genuinely cannot
 /// have one here. Shown instead of a vague apology.
 ///
-/// ponytail: these three stay listed rather than being deleted from the
+/// ponytail: these two stay listed rather than being deleted from the
 /// registry, so the it-tools inventory remains honest about what exists and
 /// what this build cannot do.
-pub fn unavailable_reason(id: &str) -> &'static str {
-    match id {
-        "camera-recorder" => {
-            "Needs camera capture. GPUI exposes no camera API, so there is no way to \
-             implement this without a platform-specific video stack."
-        }
-        "html-wysiwyg-editor" => {
-            "Needs a rich-text editing surface. The editor in this app is plain text; \
-             rich text means inline formatting spans, which is a project of its own."
-        }
-        "pdf-signature-checker" => {
-            "Needs PDF parsing plus PKCS#7 certificate verification. No dependency for \
-             either is available in this crate."
-        }
-        _ => "No dedicated panel for this tool yet.",
-    }
+pub fn unavailable_reason(id: &str, cx: &App) -> String {
+    crate::i18n::text(
+        cx,
+        match id {
+            "camera-recorder" => "no-ui-camera",
+            "html-wysiwyg-editor" => "no-ui-html",
+            _ => "no-ui-other",
+        },
+    )
 }

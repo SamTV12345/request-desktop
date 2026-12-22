@@ -72,7 +72,7 @@ pub enum Content {
     Generic(Entity<ToolPane>),
     Custom(AnyView),
     /// A `Kind::Custom` tool this build cannot provide; carries the reason.
-    Unavailable(&'static str),
+    Unavailable(SharedString),
     Request(Entity<RequestPane>),
     /// Drawn from `Workspace` state, so it carries nothing of its own.
     Vars,

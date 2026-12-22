@@ -11,7 +11,7 @@ use rp_ui::tokens::{radius, size, space, text};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Button, MetaRow, Note, NoteKind, Tone, header};
+use super::{Button, MetaRow, Note, NoteKind, Tone, tool_header};
 use crate::i18n;
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, ExternalPaths, Image, ImageFormat,
@@ -332,11 +332,11 @@ pub struct Pane {
 impl Pane {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            encoded: cx.new(|cx| Editor::new(cx, "data:…;base64,… will appear here").read_only()),
-            to_decode: cx.new(|cx| Editor::new(cx, "paste base64 or a data: URI here")),
+            encoded: cx.new(|cx| Editor::new(cx, i18n::text(cx, "base64-out")).read_only()),
+            to_decode: cx.new(|cx| Editor::new(cx, i18n::text(cx, "base64-in"))),
             picked: None,
             preview: Preview::None,
-            status: "Pick or drop a file to encode, or paste base64 and save it.".into(),
+            status: i18n::text(cx, "base64-hint").into(),
             failed: false,
             busy: false,
         }
@@ -357,7 +357,7 @@ impl Pane {
             prompt: None,
         });
         self.busy = true;
-        self.status = "Waiting for the file dialog…".into();
+        self.status = i18n::text(cx, "base64-dialog").into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let picked = match rx.await {
@@ -378,7 +378,7 @@ impl Pane {
             };
             let Some(path) = picked else {
                 this.update(cx, |this, cx| {
-                    this.say("Cancelled — no file picked.", false, cx)
+                    this.say(i18n::text(cx, "cancelled-no-file"), false, cx)
                 })
                 .ok();
                 return;
@@ -393,7 +393,12 @@ impl Pane {
     /// reporting are the same either way.
     fn load_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.busy = true;
-        self.status = format!("Reading {}…", path.display()).into();
+        self.status = i18n::text_args(
+            cx,
+            "base64-reading",
+            &[("path", &path.display().to_string())],
+        )
+        .into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             // Reading, base64-encoding and sniffing megabytes off the main
@@ -410,7 +415,11 @@ impl Pane {
                     this.preview = loaded.preview;
                     this.encoded.update(cx, |e, cx| e.set_text(loaded.uri, cx));
                     this.say(
-                        format!("Encoded {} ({chars} characters).", loaded.name),
+                        i18n::text_args(
+                            cx,
+                            "base64-encoded",
+                            &[("name", &loaded.name), ("chars", &chars.to_string())],
+                        ),
                         false,
                         cx,
                     );
@@ -443,7 +452,9 @@ impl Pane {
             Ok(bytes) => {
                 self.preview = preview_of(mime_of_data_uri(&input), &bytes);
                 let message = match &self.preview {
-                    Preview::Image { label, .. } => format!("Previewing {label}."),
+                    Preview::Image { label, .. } => {
+                        i18n::text_args(cx, "base64-previewing", &[("what", label)])
+                    }
                     Preview::Unsupported(m) => m.to_string(),
                     Preview::None => String::new(),
                 };
@@ -460,13 +471,13 @@ impl Pane {
     fn copy_encoded(&mut self, cx: &mut Context<Self>) {
         let text = self.encoded.read(cx).text().to_string();
         if text.is_empty() {
-            self.say("Nothing to copy yet — pick a file first.", true, cx);
+            self.say(i18n::text(cx, "base64-nothing"), true, cx);
             return;
         }
         let len = text.len();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.say(
-            format!("Copied {len} characters to the clipboard."),
+            i18n::text_args(cx, "base64-copied", &[("chars", &len.to_string())]),
             false,
             cx,
         );
@@ -486,14 +497,14 @@ impl Pane {
         let name = suggested_name(&input);
         let rx = cx.prompt_for_new_path(&default_directory(), Some(&name));
         self.busy = true;
-        self.status = "Waiting for the save dialog…".into();
+        self.status = i18n::text(cx, "base64-dialog").into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let target = match rx.await {
                 Ok(Ok(Some(path))) => path,
                 Ok(Ok(None)) => {
                     this.update(cx, |this, cx| {
-                        this.say("Cancelled — nothing written.", false, cx)
+                        this.say(i18n::text(cx, "cancelled-nothing-written"), false, cx)
                     })
                     .ok();
                     return;
@@ -519,7 +530,15 @@ impl Pane {
                 })
                 .await;
             this.update(cx, |this, cx| match written {
-                Ok(()) => this.say(format!("Wrote {} to {shown}.", human_size(size)), false, cx),
+                Ok(()) => this.say(
+                    i18n::text_args(
+                        cx,
+                        "base64-wrote",
+                        &[("size", &human_size(size)), ("path", &shown)],
+                    ),
+                    false,
+                    cx,
+                ),
                 Err(e) => this.say(format!("{shown}: {e}"), true, cx),
             })
             .ok();
@@ -617,11 +636,7 @@ impl Render for Pane {
             .size_full()
             .p(space::S4)
             .overflow_hidden()
-            .child(header(
-                t,
-                "Base64 file converter",
-                "Encode a file to a data URI, or write base64 back to a file.",
-            ))
+            .child(tool_header(t, "base64-file-converter", cx))
             .when_some(preview, |d, preview| d.child(preview))
             // ---- file -> base64. The whole section is the drop target.
             .child(
@@ -658,7 +673,11 @@ impl Render for Pane {
                             // the card when the pane is narrow.
                             .flex_wrap()
                             .gap(space::S3)
-                            .child(section_label(t, "File to base64").px_0().pt_0())
+                            .child(
+                                section_label(t, i18n::text(cx, "base64-from-file"))
+                                    .px_0()
+                                    .pt_0(),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -694,10 +713,11 @@ impl Render for Pane {
                             .text_size(text::SMALL)
                             .text_color(t.text_muted())
                             .child(icon_tinted("file", text::H5, t.accent))
-                            .child(SharedString::from(format!(
-                                "Drop a single file anywhere in this box, or choose one — up to {}.",
-                                human_size(MAX_BYTES)
-                            ))),
+                            .child(i18n::text_args(
+                                cx,
+                                "base64-drop",
+                                &[("size", &human_size(MAX_BYTES))],
+                            )),
                     )
                     .when_some(picked, |d, picked| d.child(picked))
                     .child(
@@ -724,7 +744,11 @@ impl Render for Pane {
                             .justify_between()
                             .flex_wrap()
                             .gap(space::S3)
-                            .child(section_label(t, "Base64 to file").px_0().pt_0())
+                            .child(
+                                section_label(t, i18n::text(cx, "base64-to-file"))
+                                    .px_0()
+                                    .pt_0(),
+                            )
                             .child(
                                 div()
                                     .flex()

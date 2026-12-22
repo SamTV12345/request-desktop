@@ -13,6 +13,7 @@
 //!   with too many options to segment.
 use crate::i18n;
 use crate::reference;
+use crate::tool_text;
 use gpui::{
     ClipboardItem, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -121,7 +122,7 @@ impl ToolPane {
                 }
                 FieldKind::TextArea => {
                     let editor = cx.new(|cx| {
-                        let mut e = Editor::new(cx, f.label);
+                        let mut e = Editor::new(cx, tool_text::label(cx, f.label));
                         if !f.default.is_empty() {
                             e.set_text(f.default, cx);
                         }
@@ -136,7 +137,7 @@ impl ToolPane {
                 }
                 _ => {
                     let input = cx.new(|cx| {
-                        let mut i = TextInput::new(cx, f.label);
+                        let mut i = TextInput::new(cx, tool_text::label(cx, f.label));
                         if !f.default.is_empty() {
                             i.set_text(f.default, cx);
                         }
@@ -453,7 +454,11 @@ impl ToolPane {
                 }
             })
         };
-        let sample = rp_devtools::sample(self.tool.id, f.key).map(|sample| {
+        // A field that opens filled has its example already; it is on offer again once
+        // the field has been cleared or typed over.
+        let sample = rp_devtools::sample(self.tool.id, f.key)
+            .or_else(|| (!f.default.is_empty() && text != f.default).then_some(f.default));
+        let sample = sample.map(|sample| {
             let editor = editor.clone();
             action("sample", "sample", cx).render(t, move |_, _, cx| {
                 editor.update(cx, |e, cx| e.set_text(sample, cx));
@@ -470,7 +475,11 @@ impl ToolPane {
             .flex_none()
             .items_center()
             .gap(space::S2)
-            .child(Self::field_label(t, f.label).min_w_0().truncate())
+            .child(
+                Self::field_label(t, tool_text::label(cx, f.label))
+                    .min_w_0()
+                    .truncate(),
+            )
             .child(
                 div()
                     .flex_1()
@@ -499,9 +508,8 @@ impl ToolPane {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         match input {
-            Input::Line(i) => {
-                Self::field(t, f.label).child(div().flex().min_w_0().child(i.clone()))
-            }
+            Input::Line(i) => Self::field(t, tool_text::label(cx, f.label))
+                .child(div().flex().min_w_0().child(i.clone())),
             Input::Area(e) => div()
                 .flex()
                 .flex_col()
@@ -656,7 +664,12 @@ impl ToolPane {
             .text_color(if checked { t.text } else { t.text_muted() })
             .hover(|s| s.text_color(t.text))
             .child(check_box(t, checked))
-            .child(div().min_w_0().truncate().child(f.label))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(tool_text::label(cx, f.label)),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next = if checked { "false" } else { "true" };
                 this.choices.insert(f.key, next.to_string());
@@ -680,7 +693,7 @@ impl ToolPane {
         };
         // A row wrapper, so the pill keeps its content width instead of being
         // stretched by the column it sits in.
-        Self::field(t, f.label).child(div().flex().child(control))
+        Self::field(t, tool_text::label(cx, f.label)).child(div().flex().child(control))
     }
 
     /// A small copy button that turns into a tick for a moment.
@@ -732,6 +745,8 @@ impl ToolPane {
                     .child(SharedString::from(line.to_string()))
                     .into_any_element(),
                 ValueRow::Value { label, value } => {
+                    // `section` puts a reason in brackets where a value would be.
+                    let reason = value.starts_with('(') && value.ends_with(')');
                     let blank = value.is_empty();
                     div()
                         .flex()
@@ -756,14 +771,20 @@ impl ToolPane {
                                 .py(space::S1)
                                 .font_family(FONT_MONO)
                                 .text_size(text::SMALL)
-                                .text_color(if blank { t.text_disabled() } else { t.text })
+                                .text_color(if blank {
+                                    t.text_disabled()
+                                } else if reason {
+                                    t.text_muted()
+                                } else {
+                                    t.text
+                                })
                                 .child(SharedString::from(if blank {
                                     "—".to_string()
                                 } else {
                                     value.to_string()
                                 })),
                         )
-                        .when(!blank, |d| {
+                        .when(!blank && !reason, |d| {
                             d.child(self.copy_button(
                                 format!("copy-{i}").into(),
                                 value.to_string(),
@@ -1041,7 +1062,7 @@ fn option_label(opt: &'static str, cx: &gpui::App) -> SharedString {
     if opt.trim().is_empty() {
         i18n::text(cx, "option-none").into()
     } else {
-        opt.into()
+        tool_text::label(cx, opt).into()
     }
 }
 
@@ -1084,14 +1105,14 @@ impl Render for ToolPane {
                     .text_size(text::H4)
                     .font_family(FONT_HEADING)
                     .text_color(t.text)
-                    .child(self.tool.name),
+                    .child(tool_text::name(cx, self.tool)),
             )
             .child(
                 div()
                     .text_size(text::BODY)
                     .line_height(text::BODY_LINE)
                     .text_color(t.text_muted())
-                    .child(self.tool.description),
+                    .child(tool_text::description(cx, self.tool)),
             );
         let pane = div()
             .size_full()

@@ -8,7 +8,8 @@
 //! GPUI does not surface at all — so this panel reports them as unavailable
 //! rather than inventing numbers from a lookup table that would be wrong for
 //! every non-US layout.
-use super::{Chip, MetaRow, Note, header, label_cell};
+use super::{Chip, MetaRow, Note, label_cell, tool_header};
+use crate::i18n;
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Keystroke, MouseButton,
     OperatingSystem, ParentElement, SharedString, Styled, Window, div, prelude::*,
@@ -124,13 +125,13 @@ impl Render for Pane {
 
         let banner = match (&last, focused) {
             (Some(shown), _) => shown.key_char.clone().unwrap_or_else(|| shown.key.clone()),
-            (None, true) => "Press any key".into(),
-            (None, false) => "Click here first".into(),
+            (None, true) => i18n::text(cx, "keycode-press"),
+            (None, false) => i18n::text(cx, "keycode-click"),
         };
         let hint = if focused {
-            "Press the key on your keyboard you want to get info about."
+            i18n::text(cx, "keycode-press-hint")
         } else {
-            "This panel is not focused, so it receives no key events. Click it to capture keys."
+            i18n::text(cx, "keycode-click-hint")
         };
 
         // ponytail: `for` loops, not `map` — the rows are built into vectors so
@@ -155,7 +156,7 @@ impl Render for Pane {
                 );
             }
             None => rows.push(
-                MetaRow::new("key (gpui)", "waiting for a keystroke")
+                MetaRow::new("key (gpui)", i18n::text(cx, "keycode-waiting"))
                     .muted(true)
                     .render(t),
             ),
@@ -188,7 +189,7 @@ impl Render for Pane {
                     .gap(space::S3)
                     .py(space::S1)
                     .child(label_cell(t, field))
-                    .child(Chip::new("not exposed by gpui").render(t)),
+                    .child(Chip::new(i18n::text(cx, "keycode-missing")).render(t)),
             );
         }
 
@@ -214,11 +215,7 @@ impl Render for Pane {
             .size_full()
             .p(space::S4)
             .overflow_hidden()
-            .child(header(
-                t,
-                "Keycode info",
-                "Find the key name and modifiers of any pressed key.",
-            ))
+            .child(tool_header(t, "keycode-info", cx))
             // The hero: what you just pressed, and whether this panel is even
             // listening.
             .child(
@@ -274,10 +271,10 @@ impl Render for Pane {
                     .min_h_0()
                     .p_0()
                     .overflow_y_scroll()
-                    .child(section_label(t, "Reported by gpui"))
+                    .child(section_label(t, i18n::text(cx, "keycode-reported")))
                     .child(div().flex().flex_col().px(space::S3).children(rows))
                     .child(divider(t).mt(space::S2))
-                    .child(section_label(t, "Not available on this platform"))
+                    .child(section_label(t, i18n::text(cx, "keycode-unavailable")))
                     .child(div().flex().flex_col().px(space::S3).children(missing))
                     .child(
                         div()
@@ -286,12 +283,7 @@ impl Render for Pane {
                             .pt(space::S1)
                             .text_size(text::SMALL)
                             .text_color(t.text_meta())
-                            .child(
-                                "These are DOM concepts. GPUI reports a normalised key name, not \
-                                 a keyCode, a physical code or which side of the keyboard was \
-                                 used — so this panel says so instead of inventing a number that \
-                                 would be wrong on most layouts.",
-                            ),
+                            .child(i18n::text(cx, "keycode-about")),
                     ),
             )
             .when(!recent.is_empty(), |d| {
@@ -300,14 +292,22 @@ impl Render for Pane {
                         .flex()
                         .flex_col()
                         .gap(space::S1)
-                        .child(section_label(t, "Recent").px_0().pt_0())
+                        .child(
+                            section_label(t, i18n::text(cx, "keycode-recent"))
+                                .px_0()
+                                .pt_0(),
+                        )
                         .child(div().flex().flex_wrap().gap(space::S1).children(recent)),
                 )
             })
             .child(
-                Note::new(format!(
-                    "{} of the last {HISTORY} keystrokes kept.",
-                    self.history.len()
+                Note::new(i18n::text_args(
+                    cx,
+                    "keycode-kept",
+                    &[
+                        ("kept", &self.history.len().to_string()),
+                        ("max", &HISTORY.to_string()),
+                    ],
                 ))
                 .render(t),
             )

@@ -11,7 +11,7 @@
 //! Everything comes from `std` and gpui; no new dependencies. The Rust target
 //! triple is *not* included: reaching it needs a `build.rs` to bake `TARGET`
 //! in, and os/arch/family/pointer-width already say the same thing.
-use super::{Button, MetaRow, Note, NoteKind, Tone, header};
+use super::{Button, MetaRow, Note, NoteKind, Tone, tool_header};
 use crate::i18n;
 use gpui::{ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*};
 use rp_ui::input::Editor;
@@ -170,7 +170,7 @@ impl Pane {
         Self {
             view: cx.new(|cx| Editor::new(cx, "device information").read_only()),
             geo: None,
-            status: "Select any of it, or copy the lot.".into(),
+            status: i18n::text(cx, "device-hint").into(),
             copied: false,
         }
     }
@@ -178,7 +178,7 @@ impl Pane {
     fn copy_all(&mut self, cx: &mut Context<Self>) {
         let text = self.view.read(cx).text().to_string();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.status = "Copied the report to the clipboard.".into();
+        self.status = i18n::text(cx, "device-copied").into();
         self.copied = true;
         cx.notify();
     }
@@ -212,7 +212,10 @@ impl Render for Pane {
             if i > 0 {
                 sections.push(divider(t).into_any_element());
             }
-            let group = div().flex().flex_col().child(section_label(t, heading));
+            let group = div().flex().flex_col().child(section_label(
+                t,
+                i18n::text(cx, &format!("device-{}", heading.to_lowercase())),
+            ));
             let mut body = div().flex().flex_col().px(space::S3);
             for (label, value) in rows {
                 body = body.child(MetaRow::new(label, value).render(t));
@@ -234,15 +237,10 @@ impl Render for Pane {
                     .justify_between()
                     .gap(space::S4)
                     .child(
-                        header(
-                            t,
-                            "Device information",
-                            "The desktop environment this build is running in — upstream's \
-                             browser report has no meaning here.",
-                        )
-                        // The subtitle wraps; the button keeps its size.
-                        .flex_1()
-                        .min_w_0(),
+                        tool_header(t, "device-information", cx)
+                            // The subtitle wraps; the button keeps its size.
+                            .flex_1()
+                            .min_w_0(),
                     )
                     .child(
                         Button::new("copy-device-info", i18n::text(cx, "copy-all"))
@@ -272,7 +270,11 @@ impl Render for Pane {
                     .flex_1()
                     .min_h(size::CARD_MIN_H)
                     .max_h(space::S8 * 5.)
-                    .child(section_label(t, "Copyable report").px_0().pt_0())
+                    .child(
+                        section_label(t, i18n::text(cx, "device-report"))
+                            .px_0()
+                            .pt_0(),
+                    )
                     // Kept as a real editor: selecting a couple of lines out of
                     // it is how this ends up in a bug report.
                     .child(

@@ -17,6 +17,7 @@
 //! file on disk or a `Source`.
 use crate::Section;
 use crate::i18n::I18n;
+use crate::tool_text;
 use rp_ui::palette::{Row, fuzzy};
 use std::path::{Path, PathBuf};
 
@@ -185,18 +186,21 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str], l: &I18n) ->
     // throw away every fuzzy hit before this code ever saw it.
     let mut matched: Vec<(i32, usize, Hit)> = Vec::new();
     for tool in rp_devtools::all() {
-        let mut also: Vec<&str> = Vec::with_capacity(tool.keywords.len() + 1);
+        let name = tool_text::name_in(l, tool);
+        let mut also: Vec<&str> = Vec::with_capacity(tool.keywords.len() + 2);
+        // The English name as well, for whoever knows the tool by it.
+        also.push(tool.name);
         also.push(tool.id);
         also.extend_from_slice(tool.keywords);
-        let Some((score, ranges)) = score(&q, tool.name, &also) else {
+        let Some((score, ranges)) = score(&q, name, &also) else {
             continue;
         };
         matched.push((
             score,
-            tool.name.len(),
+            name.len(),
             Hit {
-                row: Row::new(l.text("tools"), tool.name)
-                    .detail(tool.description)
+                row: Row::new(l.text("tools"), name)
+                    .detail(tool_text::description_in(l, tool))
                     .icon("wrench")
                     .highlight(ranges),
                 choice: Choice::Tool(tool.id),

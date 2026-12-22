@@ -11,7 +11,7 @@
 //! each of the three answers on its own copyable line. The bit weights and the
 //! `rwx` ordering stay in `rp_devtools::tools::web::chmod_forms` — this panel
 //! only draws.
-use super::{Note, header, label_cell};
+use super::{Note, label_cell, tool_header};
 use crate::i18n;
 use gpui::{
     ClipboardItem, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
@@ -194,11 +194,7 @@ impl Render for Pane {
             .size_full()
             .p(space::S4)
             .overflow_hidden()
-            .child(header(
-                t,
-                "Chmod calculator",
-                i18n::text(cx, "description-chmod"),
-            ))
+            .child(tool_header(t, "chmod-calculator", cx))
             .child(
                 card(t)
                     .flex()

@@ -89,15 +89,17 @@ fn start_then_current_then_stop_then_summary() {
 #[test]
 fn log_time_round_trips_through_list_entries_and_summary() {
     let mut srv = server();
-    let today = srv.clock.today().unwrap();
+    // Yesterday: a fixed hour of *today* is in the future until that hour, and
+    // `log_time` refuses the future — this failed every night until 10:30.
+    let day = srv.clock.resolve_date(Some("yesterday")).unwrap();
 
     let booked = ok(
         &mut srv,
         "log_time",
         json!({
             "task": "invoice bug",
-            "started_at": format!("{today}T09:00:00"),
-            "stopped_at": format!("{today}T10:30:00"),
+            "started_at": format!("{day}T09:00:00"),
+            "stopped_at": format!("{day}T10:30:00"),
             "note": "traced the rounding",
         }),
     );
@@ -110,7 +112,7 @@ fn log_time_round_trips_through_list_entries_and_summary() {
     // A second block, given as Unix seconds, on the same task.
     let start = srv
         .clock
-        .parse_ts("started_at", Some(&json!(format!("{today}T13:00:00"))))
+        .parse_ts("started_at", Some(&json!(format!("{day}T13:00:00"))))
         .unwrap();
     ok(
         &mut srv,
@@ -122,7 +124,7 @@ fn log_time_round_trips_through_list_entries_and_summary() {
         }),
     );
 
-    let listed = ok(&mut srv, "list_entries", json!({"date": "today"}));
+    let listed = ok(&mut srv, "list_entries", json!({"date": "yesterday"}));
     assert!(listed.contains("2 entries"), "{listed}");
     assert!(
         ok(&mut srv, "list_entries", json!({"search": "rounding"})).contains("1 entry,"),
@@ -134,7 +136,7 @@ fn log_time_round_trips_through_list_entries_and_summary() {
         "notes must be visible: {listed}"
     );
 
-    let summary = ok(&mut srv, "summary", json!({"date": today.clone()}));
+    let summary = ok(&mut srv, "summary", json!({"date": day.clone()}));
     assert!(
         summary.contains("2h 00m"),
         "two blocks on one task must total up: {summary}"
@@ -143,9 +145,9 @@ fn log_time_round_trips_through_list_entries_and_summary() {
     // Searchable by text, and by month.
     let found = ok(&mut srv, "list_entries", json!({"search": "invoice"}));
     assert!(found.contains("invoice bug"), "{found}");
-    let month = ok(&mut srv, "summary_month", json!({"month": &today[..7]}));
+    let month = ok(&mut srv, "summary_month", json!({"month": &day[..7]}));
     assert!(
-        month.contains(&today),
+        month.contains(&day),
         "the day must appear in the month view: {month}"
     );
     assert!(month.contains("2h 00m"), "{month}");
@@ -193,22 +195,24 @@ fn an_empty_day_and_an_empty_month_read_as_english_not_as_an_error() {
 #[test]
 fn a_range_query_finds_a_block_inside_it() {
     let mut srv = server();
-    let today = srv.clock.today().unwrap();
+    // Yesterday: a fixed hour of *today* is in the future until that hour, and
+    // `log_time` refuses the future — this failed every night until 10:30.
+    let day = srv.clock.resolve_date(Some("yesterday")).unwrap();
     ok(
         &mut srv,
         "log_time",
         json!({
             "task": "ranged",
-            "started_at": format!("{today}T09:00:00"),
-            "stopped_at": format!("{today}T09:30:00"),
+            "started_at": format!("{day}T09:00:00"),
+            "stopped_at": format!("{day}T09:30:00"),
         }),
     );
     let listed = ok(
         &mut srv,
         "list_entries",
         json!({
-            "from": format!("{today}T08:00:00"),
-            "to": format!("{today}T12:00:00"),
+            "from": format!("{day}T08:00:00"),
+            "to": format!("{day}T12:00:00"),
         }),
     );
     assert!(listed.contains("ranged"), "{listed}");
@@ -217,7 +221,7 @@ fn a_range_query_finds_a_block_inside_it() {
         ok(
             &mut srv,
             "list_entries",
-            json!({"from": format!("{today}T00:00:00")})
+            json!({"from": format!("{day}T00:00:00")})
         )
         .contains("ranged")
     );
