@@ -91,12 +91,9 @@ pub(crate) fn person(locale: &str) -> Vec<(&'static str, String)> {
     let (fs, ls) = (slug::slugify(first), slug::slugify(last));
     let company = format!("{}{}", pick(COMPANY_A), pick(COMPANY_B));
     let year = rand::random_range(1955..=2006);
-    let birth = chrono::NaiveDate::from_ymd_opt(
-        year,
-        rand::random_range(1..=12),
-        rand::random_range(1..=28),
-    )
-    .expect("day 1-28 of month 1-12 exists in every year");
+    let birth =
+        jiff::civil::Date::new(year, rand::random_range(1..=12), rand::random_range(1..=28))
+            .expect("day 1-28 of month 1-12 exists in every year");
     vec![
         ("first_name", first.to_string()),
         ("last_name", last.to_string()),

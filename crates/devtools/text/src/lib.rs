@@ -104,7 +104,6 @@ pub static TOOLS: &[&Tool] = &[
 mod tests {
     use super::*;
     use crate::testing::*;
-    use chrono::{DateTime, Datelike};
 
     // ---- registry invariants
 
@@ -594,9 +593,7 @@ mod tests {
     }
 
     fn utc_ms(iso: &str) -> i64 {
-        DateTime::parse_from_rfc3339(iso)
-            .unwrap()
-            .timestamp_millis()
+        iso.parse::<jiff::Timestamp>().unwrap().as_millisecond()
     }
 
     #[test]
@@ -676,25 +673,39 @@ mod tests {
             ("auto", "1609459200000"),
         ] {
             assert_eq!(
-                parse_date(fmt, input).unwrap().timestamp_millis(),
+                utc_to_millis(parse_date(fmt, input).unwrap()),
                 expected,
                 "{fmt} / {input}"
             );
         }
         // Mongo ObjectID keeps only the seconds prefix.
         assert_eq!(
-            parse_date("mongo", "5fee6600cccccccccccccccc")
-                .unwrap()
-                .timestamp(),
+            utc_to_millis(parse_date("mongo", "5fee6600cccccccccccccccc").unwrap()) / 1000,
             0x5fee6600
         );
         assert_eq!(parse_date("iso8601", "2016").unwrap().year(), 2016);
         assert_eq!(
-            parse_date("iso8601", "20230412T145600Z")
-                .unwrap()
-                .timestamp(),
+            utc_to_millis(parse_date("iso8601", "20230412T145600Z").unwrap()) / 1000,
             1681311360
         );
+
+        // Offsets count, in either spelling, and the last day there is still works.
+        for input in [
+            "2021-01-01T02:30:00+02:30",
+            "2021-01-01T02:30:00+0230",
+            "20210101T023000+0230",
+            "2021-01-01 00:00Z",
+            "2021-01-01t00:00:00z",
+            "2021-01-01T00:00:00.000+00:00",
+        ] {
+            assert_eq!(
+                utc_to_millis(parse_date("iso8601", input).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+        let last = render_all_date_formats(parse_date("iso8601", "9999-12-31T23:59:59Z").unwrap());
+        assert!(last.contains("Unix timestamp: 253402300799"), "{last}");
 
         // A pre-epoch date has no ObjectID; that row alone says so.
         let pre = render_all_date_formats(parse_date("iso8601", "1960-01-01").unwrap());

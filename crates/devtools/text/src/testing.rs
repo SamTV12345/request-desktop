@@ -7,7 +7,6 @@ use crate::*;
 use {
     crate::{Args, Category, Field, FieldKind, Kind, Tool},
     base64::Engine as _,
-    chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc},
     regex::Regex,
 };
 

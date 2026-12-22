@@ -17,17 +17,17 @@ pub(crate) fn objectid_parse(hex: &str) -> Result<String> {
         );
     }
     let secs = i64::from_str_radix(&hex[..8], 16).context("bad timestamp")?;
-    let when = chrono::DateTime::from_timestamp(secs, 0).context("timestamp out of range")?;
+    let when = utc_from_secs(secs).context("timestamp out of range")?;
     Ok(format!(
         "timestamp: {}\nunix seconds: {secs}\nrandom (machine+process): {}\ncounter: {}\n",
-        when.format("%Y-%m-%d %H:%M:%S UTC"),
+        when.strftime("%Y-%m-%d %H:%M:%S UTC"),
         &hex[8..18],
         u32::from_str_radix(&hex[18..], 16).context("bad counter")?
     ))
 }
 
 pub(crate) fn objectid(a: &Args) -> Result<String> {
-    let now = chrono::Utc::now().timestamp() as u32;
+    let now = jiff::Timestamp::now().as_second() as u32;
     let random: [u8; 5] = std::array::from_fn(|_| rand::random());
     let counter: u32 = rand::random_range(0..0x00FF_FFFF);
     let mut generated = format!("{now:08x}");

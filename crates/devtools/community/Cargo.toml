@@ -14,10 +14,10 @@ rp-devtools-common = { path = "../common" }
 anyhow.workspace = true
 base64 = "0.23.0"
 bip39 = "3.0.0"
-chrono = "0.4.45"
 csv = "1.4.0"
 flate2 = "1.1.9"
 idna = "1.1.0"
+jiff.workspace = true
 rand = "0.10.2"
 regex = "1.13.1"
 serde_json.workspace = true

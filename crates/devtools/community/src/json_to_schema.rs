@@ -7,14 +7,29 @@ use serde_json::{Value, json};
 
 // it-tools PR #1166.
 
+/// Stricter than `v.parse::<jiff::Timestamp>()`, which also takes the short ISO 8601
+/// spellings that a schema validator would then refuse as a `date-time`.
+fn is_rfc3339(v: &str) -> bool {
+    // Two-digit months and days, and no sign on the year.
+    if v.as_bytes().get(4) != Some(&b'-') || v.as_bytes().get(7) != Some(&b'-') {
+        return false;
+    }
+    let v = v.to_ascii_uppercase().replacen(' ', "T", 1);
+    let v = match v.strip_suffix('Z') {
+        Some(v) => format!("{v}+00:00"),
+        None => v,
+    };
+    jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%.f%:z", &v).is_ok_and(|t| t.to_datetime().is_ok())
+}
+
 pub(crate) fn string_format(v: &str) -> Option<&'static str> {
     if v.len() == 36 && uuid::Uuid::parse_str(v).is_ok() {
         return Some("uuid");
     }
-    if chrono::DateTime::parse_from_rfc3339(v).is_ok() {
+    if is_rfc3339(v) {
         return Some("date-time");
     }
-    if chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok() {
+    if jiff::civil::Date::strptime("%Y-%m-%d", v).is_ok() {
         return Some("date");
     }
     if v.starts_with("http://") || v.starts_with("https://") {

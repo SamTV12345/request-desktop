@@ -11,13 +11,14 @@
 
 use crate::*;
 use anyhow::{Result, bail};
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
+use jiff::civil::{Date, DateTime};
+use jiff::{SignedDuration, ToSpan as _};
 
 /// Dates come from a text field, so cap the length before handing a pasted
 /// megabyte to the parser.
 const MAX_DATE_INPUT: usize = 64;
 
-fn parse_date_field(label: &str, raw: &str) -> Result<DateTime<Utc>> {
+fn parse_date_field(label: &str, raw: &str) -> Result<DateTime> {
     let text = raw.trim();
     if text.len() > MAX_DATE_INPUT {
         bail!(
@@ -28,14 +29,14 @@ fn parse_date_field(label: &str, raw: &str) -> Result<DateTime<Utc>> {
     parse_iso_like(text)
 }
 
-fn start_date(raw: &str) -> Result<DateTime<Utc>> {
+fn start_date(raw: &str) -> Result<DateTime> {
     if raw.trim().is_empty() {
-        return Ok(Utc::now());
+        return Ok(utc_now());
     }
     parse_date_field("start date", raw)
 }
 
-fn end_date(raw: &str) -> Result<DateTime<Utc>> {
+fn end_date(raw: &str) -> Result<DateTime> {
     if raw.trim().is_empty() {
         bail!("enter an end date such as `2024-03-01` to measure the span from the start date");
     }
@@ -45,26 +46,26 @@ fn end_date(raw: &str) -> Result<DateTime<Utc>> {
 /// Monday-to-Friday days in the half-open range, so it agrees with the plain day
 /// count. Whole weeks are arithmetic and only the remainder is walked, which
 /// keeps a 10,000-year span as cheap as a one-week one.
-pub(crate) fn working_days(from: NaiveDate, to: NaiveDate) -> i64 {
+pub(crate) fn working_days(from: Date, to: Date) -> i64 {
     let (lo, hi, sign) = if to >= from {
         (from, to, 1)
     } else {
         (to, from, -1)
     };
-    let days = (hi - lo).num_days();
+    let days = lo.duration_until(hi).as_hours() / 24;
     let weeks = days / 7;
     let mut count = weeks * 5;
-    let mut day = match lo.checked_add_signed(TimeDelta::days(weeks * 7)) {
-        Some(d) => d,
-        None => return sign * count,
+    let mut day = match lo.checked_add((weeks * 7).days()) {
+        Ok(d) => d,
+        Err(_) => return sign * count,
     };
     while day < hi {
-        if day.weekday().num_days_from_monday() < 5 {
+        if day.weekday().to_monday_zero_offset() < 5 {
             count += 1;
         }
-        match day.succ_opt() {
-            Some(next) => day = next,
-            None => break,
+        match day.tomorrow() {
+            Ok(next) => day = next,
+            Err(_) => break,
         }
     }
     sign * count
@@ -72,7 +73,7 @@ pub(crate) fn working_days(from: NaiveDate, to: NaiveDate) -> i64 {
 
 /// Whole calendar months, the way a human counts them: 31 Jan to 1 Mar is one
 /// month and a day, not two months.
-pub(crate) fn calendar_months(from: NaiveDate, to: NaiveDate) -> i64 {
+pub(crate) fn calendar_months(from: Date, to: Date) -> i64 {
     let (lo, hi, sign) = if to >= from {
         (from, to, 1)
     } else {
@@ -86,15 +87,15 @@ pub(crate) fn calendar_months(from: NaiveDate, to: NaiveDate) -> i64 {
     sign * months.max(0)
 }
 
-fn span_rows(start: DateTime<Utc>, end: DateTime<Utc>) -> String {
-    let delta = end - start;
-    let days = delta.num_days();
-    let months = calendar_months(start.date_naive(), end.date_naive());
+fn span_rows(start: DateTime, end: DateTime) -> String {
+    let delta = end.duration_since(start);
+    let days = delta.as_hours() / 24;
+    let months = calendar_months(start.date(), end.date());
     [
         row("Days", Ok(days.to_string())),
         row("Weeks", Ok(fmt_f((days as f64 / 7.0 * 1e3).round() / 1e3))),
-        row("Hours", Ok(delta.num_hours().to_string())),
-        row("Minutes", Ok(delta.num_minutes().to_string())),
+        row("Hours", Ok(delta.as_hours().to_string())),
+        row("Minutes", Ok(delta.as_mins().to_string())),
         row("Calendar months", Ok(months.to_string())),
         row(
             "Calendar years",
@@ -102,39 +103,40 @@ fn span_rows(start: DateTime<Utc>, end: DateTime<Utc>) -> String {
         ),
         row(
             "Working days (Mon-Fri)",
-            Ok(working_days(start.date_naive(), end.date_naive()).to_string()),
+            Ok(working_days(start.date(), end.date()).to_string()),
         ),
     ]
     .concat()
 }
 
-fn facts(label: &str, dt: DateTime<Utc>) -> String {
-    let week = dt.iso_week();
+fn facts(label: &str, dt: DateTime) -> String {
+    let week = dt.iso_week_date();
     [
         row(
             &format!("{label} date"),
-            Ok(dt.format("%Y-%m-%d %H:%M:%S UTC").to_string()),
+            Ok(dt.strftime("%Y-%m-%d %H:%M:%S UTC").to_string()),
         ),
-        row(&format!("{label} weekday"), Ok(dt.format("%A").to_string())),
+        row(
+            &format!("{label} weekday"),
+            Ok(dt.strftime("%A").to_string()),
+        ),
         row(
             &format!("{label} ISO week"),
             Ok(format!("{}-W{:02}", week.year(), week.week())),
         ),
         row(
             &format!("{label} day of year"),
-            Ok(dt.ordinal().to_string()),
+            Ok(dt.day_of_year().to_string()),
         ),
     ]
     .concat()
 }
 
-fn plus_duration(start: DateTime<Utc>, text: &str) -> Result<String> {
+fn plus_duration(start: DateTime, text: &str) -> Result<String> {
     let secs = parse_duration_secs(text)?;
-    // chrono panics rather than wrapping on an out-of-range add, and this runs
-    // on every keystroke, so both steps are checked.
-    let target = TimeDelta::try_seconds(secs)
-        .and_then(|d| start.checked_add_signed(d))
-        .ok_or_else(|| anyhow::anyhow!("that duration lands outside the representable range"))?;
+    let target = start
+        .checked_add(SignedDuration::from_secs(secs))
+        .map_err(|_| anyhow::anyhow!("that duration lands outside the representable range"))?;
     Ok([
         row("Duration", Ok(format_duration_secs(secs))),
         row("Seconds", Ok(secs.to_string())),
@@ -189,8 +191,8 @@ mod tests {
     use super::*;
     use crate::testing::*;
 
-    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, day).expect("valid date")
+    fn d(y: i16, m: i8, day: i8) -> Date {
+        Date::new(y, m, day).expect("valid date")
     }
 
     #[test]
@@ -227,7 +229,7 @@ mod tests {
         // Ten thousand years: whole weeks are arithmetic, so the answer is
         // 5/7 of the span give or take the four leftover days.
         let (from, to) = (d(1, 1, 1), d(9999, 12, 31));
-        let span = (to - from).num_days();
+        let span = from.duration_until(to).as_hours() / 24;
         assert!((working_days(from, to) - span * 5 / 7).abs() <= 5);
 
         assert_eq!(calendar_months(d(2024, 1, 31), d(2024, 3, 1)), 1);

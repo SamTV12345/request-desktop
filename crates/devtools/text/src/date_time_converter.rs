@@ -3,7 +3,9 @@
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool};
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use jiff::SignedDuration;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::fmt::strtime;
 use regex::Regex;
 
 pub(crate) const DATE_FORMATS: &[&str] = &[
@@ -78,34 +80,47 @@ pub(crate) fn excel_format_to_ms(excel: f64) -> i64 {
     ((excel - 25569.0) * 86400.0 * 1000.0) as i64
 }
 
-pub(crate) fn format_rfc7231(dt: DateTime<Utc>) -> String {
-    dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+/// Now, in UTC. Every `DateTime` in this crate is UTC.
+pub(crate) fn utc_now() -> DateTime {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .datetime()
 }
 
-pub(crate) fn parse_rfc7231(s: &str) -> anyhow::Result<DateTime<Utc>> {
-    let naive = NaiveDateTime::parse_from_str(s, "%a, %d %b %Y %H:%M:%S GMT")?;
-    Ok(Utc.from_utc_datetime(&naive))
+pub(crate) fn format_rfc7231(dt: DateTime) -> String {
+    dt.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
 
-pub(crate) fn from_ms(ms: i64) -> anyhow::Result<DateTime<Utc>> {
-    DateTime::from_timestamp_millis(ms).ok_or_else(|| anyhow::anyhow!("timestamp out of range"))
+pub(crate) fn parse_rfc7231(s: &str) -> anyhow::Result<DateTime> {
+    Ok(DateTime::strptime("%a, %d %b %Y %H:%M:%S GMT", s)?)
 }
 
-pub(crate) fn parse_iso_like(s: &str) -> anyhow::Result<DateTime<Utc>> {
+pub(crate) fn from_ms(ms: i64) -> anyhow::Result<DateTime> {
+    utc_from_millis(ms).ok_or_else(|| anyhow::anyhow!("timestamp out of range"))
+}
+
+/// A date and time with an offset, moved to UTC.
+fn parse_with_offset(format: &str, s: &str) -> Option<DateTime> {
+    let parsed = strtime::parse(format, s).ok()?;
+    let offset = SignedDuration::from_secs(parsed.offset()?.seconds().into());
+    parsed.to_datetime().ok()?.checked_sub(offset).ok()
+}
+
+pub(crate) fn parse_iso_like(s: &str) -> anyhow::Result<DateTime> {
     let s = s.trim();
     // Normalise a trailing Z and the ISO 9075 space separator so one code path
     // covers ISO 8601, ISO 9075 and RFC 3339.
-    let mut norm = s.replace(' ', "T").replace(',', ".");
+    let mut norm = s.replace([' ', 't'], "T").replace(',', ".");
     if norm.ends_with('Z') || norm.ends_with('z') {
         norm.truncate(norm.len() - 1);
         norm.push_str("+00:00");
     }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(&norm) {
-        return Ok(dt.with_timezone(&Utc));
-    }
-    for f in ["%Y%m%dT%H%M%S%z", "%Y%m%dT%H%M%S%.f%z", "%Y-%m-%dT%H:%M%z"] {
-        if let Ok(dt) = DateTime::parse_from_str(&norm, f) {
-            return Ok(dt.with_timezone(&Utc));
+    for f in ["%Y-%m-%dT%H:%M:%S%.f", "%Y%m%dT%H%M%S%.f", "%Y-%m-%dT%H:%M"] {
+        // The offset with and without its colon.
+        for offset in ["%:z", "%z"] {
+            if let Some(dt) = parse_with_offset(&format!("{f}{offset}"), &norm) {
+                return Ok(dt);
+            }
         }
     }
     for f in [
@@ -114,24 +129,24 @@ pub(crate) fn parse_iso_like(s: &str) -> anyhow::Result<DateTime<Utc>> {
         "%Y%m%dT%H%M%S",
         "%Y%m%dT%H%M",
     ] {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(&norm, f) {
-            return Ok(Utc.from_utc_datetime(&dt));
+        if let Ok(dt) = DateTime::strptime(f, &norm) {
+            return Ok(dt);
         }
     }
     for f in ["%Y-%m-%d", "%Y%m%d"] {
-        if let Ok(d) = NaiveDate::parse_from_str(&norm, f) {
-            return Ok(Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight")));
+        if let Ok(d) = Date::strptime(f, &norm) {
+            return Ok(d.to_datetime(Time::midnight()));
         }
     }
     // Year-only (`2016`) and year-month (`2016-02`) forms.
     let ym = match norm.split_once('-') {
-        Some((y, m)) => (y.parse::<i32>().ok(), m.parse::<u32>().ok()),
-        None => (norm.parse::<i32>().ok(), Some(1)),
+        Some((y, m)) => (y.parse::<i16>().ok(), m.parse::<i8>().ok()),
+        None => (norm.parse::<i16>().ok(), Some(1)),
     };
     if let (Some(y), Some(m)) = ym
-        && let Some(d) = NaiveDate::from_ymd_opt(y, m, 1)
+        && let Ok(d) = Date::new(y, m, 1)
     {
-        return Ok(Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight")));
+        return Ok(d.to_datetime(Time::midnight()));
     }
     anyhow::bail!("`{s}` is not a recognisable date")
 }
@@ -154,7 +169,7 @@ pub(crate) fn detect_date_format(s: &str) -> Option<&'static str> {
     checks.iter().find(|(_, f)| f(s)).map(|(n, _)| *n)
 }
 
-pub(crate) fn parse_date(format: &str, s: &str) -> anyhow::Result<DateTime<Utc>> {
+pub(crate) fn parse_date(format: &str, s: &str) -> anyhow::Result<DateTime> {
     let s = s.trim();
     match format {
         "unix" => from_ms(s.parse::<i64>()? * 1000),
@@ -185,24 +200,24 @@ pub(crate) fn parse_date(format: &str, s: &str) -> anyhow::Result<DateTime<Utc>>
 /// its labels — the page is a list of readonly rows, not a pick-one converter.
 /// Each row carries its own error so an unrepresentable one (a pre-epoch date
 /// has no ObjectID) does not blank the other nine.
-pub(crate) fn render_all_date_formats(dt: DateTime<Utc>) -> String {
-    let ms = dt.timestamp_millis();
-    let secs = dt.timestamp();
+pub(crate) fn render_all_date_formats(dt: DateTime) -> String {
+    let ms = utc_to_millis(dt);
+    let secs = ms.div_euclid(1000);
     [
         row(
             "JS locale date string",
             Ok(dt
-                .format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
+                .strftime("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
                 .to_string()),
         ),
         row(
             "ISO 8601",
-            Ok(dt.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()),
+            Ok(dt.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string()),
         ),
-        row("ISO 9075", Ok(dt.format("%Y-%m-%d %H:%M:%S").to_string())),
+        row("ISO 9075", Ok(dt.strftime("%Y-%m-%d %H:%M:%S").to_string())),
         row(
             "RFC 3339",
-            Ok(dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            Ok(dt.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()),
         ),
         row("RFC 7231", Ok(format_rfc7231(dt))),
         row("Unix timestamp", Ok(secs.to_string())),
@@ -228,7 +243,7 @@ pub(crate) fn date_time_converter(args: &Args) -> anyhow::Result<String> {
     let id = "date-time-converter";
     let input = a(args, id, "date").trim();
     let dt = if input.is_empty() {
-        Utc::now()
+        utc_now()
     } else {
         parse_date(a(args, id, "format"), input)?
     };

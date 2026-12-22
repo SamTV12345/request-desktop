@@ -3,6 +3,7 @@
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool, arg};
 use anyhow::{Result, bail};
+use jiff::tz::TimeZone;
 use std::fmt::Write as _;
 
 /// The field diagram and the symbol table it-tools shows under the expression.
@@ -63,22 +64,26 @@ fn is_event_bridge(fields: &[&str]) -> bool {
                 .any(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_digit())))
 }
 
-/// Parse `UTC`, `Z` or a fixed offset like `+02:00`.
+/// Parse `UTC`, `Z`, a fixed offset like `+02:00` or a zone name like `Europe/Berlin`.
 ///
-/// ponytail: named zones (`Europe/Berlin`) would need `chrono-tz`, which is not
-/// in the dependency list, so a name that is not UTC is refused rather than
-/// silently treated as UTC. Upgrade path: `chrono-tz`, when someone needs DST.
-fn parse_offset(raw: &str) -> Result<chrono::FixedOffset> {
+/// Anything else is refused rather than silently treated as UTC.
+fn parse_zone(raw: &str) -> Result<TimeZone> {
     let s = raw.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("utc") || s.eq_ignore_ascii_case("z") {
-        return Ok(chrono::FixedOffset::east_opt(0).expect("0 is a valid offset"));
+        return Ok(TimeZone::UTC);
     }
-    s.parse::<chrono::FixedOffset>().map_err(|_| {
-        anyhow::anyhow!(
-            "unknown time zone {s:?}: use UTC or a fixed offset like +02:00 \
-             (named zones need a time zone database this build does not carry)"
-        )
-    })
+    let offset = ["%:z", "%z"]
+        .iter()
+        .find_map(|f| jiff::fmt::strtime::parse(f, s).ok()?.offset());
+    match offset {
+        Some(offset) => Ok(TimeZone::fixed(offset)),
+        None => TimeZone::get(s).map_err(|_| {
+            anyhow::anyhow!(
+                "unknown time zone {s:?}: use UTC, a fixed offset like +02:00 or a name like \
+                 Europe/Berlin"
+            )
+        }),
+    }
 }
 
 pub(crate) fn crontab_generator(args: &Args) -> Result<String> {
@@ -88,7 +93,7 @@ pub(crate) fn crontab_generator(args: &Args) -> Result<String> {
     if expr.is_empty() {
         bail!("no cron expression provided");
     }
-    let offset = parse_offset(arg(args, t, "timezone"))?;
+    let zone = parse_zone(arg(args, t, "timezone"))?;
     let fields: Vec<&str> = expr.split_whitespace().collect();
     let event_bridge = is_event_bridge(&fields);
     let cron = if event_bridge {
@@ -121,17 +126,17 @@ pub(crate) fn crontab_generator(args: &Args) -> Result<String> {
     let _ = writeln!(out, "Meaning: {}", cron.describe());
     // ponytail: next occurrences are ours, not it-tools'; cheap and the obvious
     // sanity check that the expression means what the description says.
-    let _ = writeln!(out, "\nNext occurrences ({}):", offset_label(offset));
+    let _ = writeln!(out, "\nNext occurrences ({}):", zone_label(&zone));
     let mut count = 0;
     for t in cron
         .iter_from(
-            chrono::Utc::now().with_timezone(&offset),
+            jiff::Timestamp::now().to_zoned_datetime(zone),
             croner::Direction::Forward,
         )
         .take(5)
     {
         count += 1;
-        let _ = writeln!(out, "  {}", t.format("%Y-%m-%d %H:%M:%S"));
+        let _ = writeln!(out, "  {}", t.strftime("%Y-%m-%d %H:%M:%S"));
     }
     if count == 0 {
         // An EventBridge year in the past matches nothing ever again.
@@ -141,12 +146,14 @@ pub(crate) fn crontab_generator(args: &Args) -> Result<String> {
     Ok(out)
 }
 
-fn offset_label(offset: chrono::FixedOffset) -> String {
-    use chrono::Offset as _;
-    if offset.fix().local_minus_utc() == 0 {
-        "UTC".into()
-    } else {
-        format!("UTC{offset}")
+fn zone_label(zone: &TimeZone) -> String {
+    if let Some(name) = zone.iana_name() {
+        return name.into();
+    }
+    let epoch = jiff::Timestamp::UNIX_EPOCH.to_zoned_datetime(zone.clone());
+    match epoch.strftime("%:z").to_string().as_str() {
+        "+00:00" => "UTC".into(),
+        offset => format!("UTC{offset}"),
     }
 }
 
@@ -164,8 +171,11 @@ pub static TOOL: Tool = Tool {
             default: "40 * * * *",
             options: &[],
         },
-        Field::text("timezone", "Time zone (UTC or a fixed offset like +02:00)")
-            .with_default("UTC"),
+        Field::text(
+            "timezone",
+            "Time zone (UTC, an offset like +02:00 or a name like Europe/Berlin)",
+        )
+        .with_default("UTC"),
     ],
     kind: Kind::Pure,
     run: crontab_generator,
@@ -230,14 +240,22 @@ mod tests {
             )
             .contains("Next occurrences (UTC):")
         );
-        // Named zones need a database this build does not carry; refusing beats
-        // quietly pretending Europe/Berlin is UTC.
-        assert!(
-            run(
-                "crontab-generator",
-                &[("expression", "40 * * * *"), ("timezone", "Europe/Berlin")]
-            )
-            .is_err()
+        let out = ok(
+            "crontab-generator",
+            &[("expression", "0 3 * * *"), ("timezone", "Europe/Berlin")],
         );
+        assert!(out.contains("Next occurrences (Europe/Berlin):"), "{out}");
+        assert_eq!(out.matches(" 03:00:00").count(), 5, "{out}");
+        // A name nobody knows is refused, not quietly read as UTC.
+        for bad in ["Europe/Nowhere", "+99:00", "berlin time"] {
+            assert!(
+                run(
+                    "crontab-generator",
+                    &[("expression", "40 * * * *"), ("timezone", bad)]
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
     }
 }

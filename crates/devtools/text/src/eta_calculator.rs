@@ -3,7 +3,7 @@
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool};
 
-use chrono::Utc;
+use jiff::SignedDuration;
 
 pub(crate) const TIME_SPAN_UNITS: &[&str] =
     &["milliseconds", "seconds", "minutes", "hours", "days"];
@@ -63,17 +63,16 @@ pub(crate) fn eta_calculator(args: &Args) -> anyhow::Result<String> {
     // it-tools' "The consumption started at" date picker, defaulting to now.
     let started_raw = a(args, id, "started_at").trim();
     let started_at = if started_raw.is_empty() {
-        Utc::now()
+        utc_now()
     } else {
         parse_iso_like(started_raw)?
     };
-    // `is_finite` is not enough: a large-but-finite duration overflows both
-    // `TimeDelta` and the date arithmetic, and chrono panics rather than
-    // returning. The UI calls this on every keystroke, so a panic is a crash.
-    let end = chrono::Duration::try_milliseconds(duration_ms.trunc() as i64)
-        .and_then(|d| started_at.checked_add_signed(d))
-        .map(|end| end.to_rfc3339())
-        .ok_or_else(|| anyhow::anyhow!("out of representable range"));
+    // `is_finite` is not enough: a large-but-finite duration lands past the last
+    // representable date.
+    let end = started_at
+        .checked_add(SignedDuration::from_millis(duration_ms.trunc() as i64))
+        .map(|end| end.strftime("%Y-%m-%dT%H:%M:%S%.f+00:00").to_string())
+        .map_err(|_| anyhow::anyhow!("out of representable range"));
     Ok(format!(
         "{}{}",
         row("Total duration", Ok(format_ms_duration(duration_ms))),
@@ -135,7 +134,7 @@ mod tests {
     }
 
     /// Reproducers found by the property suite: a large-but-finite duration
-    /// used to panic inside chrono instead of returning, which crashed the UI
+    /// used to panic in the date arithmetic instead of returning, which crashed the UI
     /// on a keystroke.
     #[test]
     fn eta_calculator_survives_out_of_range_durations() {
