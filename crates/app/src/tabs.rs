@@ -180,6 +180,25 @@ impl<C> Tabs<C> {
         }
     }
 
+    /// Give every tab the key `to` says, dropping the ones it has none for.
+    ///
+    /// A request's key is its position in the file, and adding or removing a file
+    /// in a collection moves the others: the tab has to follow its request.
+    pub fn rekey(&mut self, to: impl Fn(&TabKey) -> Option<TabKey>) {
+        self.retain(|k| to(k).is_some());
+        for tab in &mut self.tabs {
+            if let Some(key) = to(&tab.key) {
+                tab.key = key;
+            }
+        }
+    }
+
+    pub fn set_title(&mut self, key: &TabKey, title: SharedString) {
+        if let Some(i) = self.find(key) {
+            self.tabs[i].title = title;
+        }
+    }
+
     // -- pinning -----------------------------------------------------------
 
     pub fn is_pinned(&self, i: usize) -> bool {
@@ -1056,6 +1075,21 @@ mod tests {
         t.open(tab(req(Path::new("api.http"), 0), "req"));
         assert_eq!(t.len(), 2);
         assert_eq!(t.active_key(), Some(&req(Path::new("api.http"), 0)));
+    }
+
+    #[test]
+    fn rekeying_follows_the_request_and_drops_the_deleted_one() {
+        let mut t = requests(Path::new("c"), &[0, 1, 2]);
+        t.activate(2);
+        t.rekey(|k| match k {
+            TabKey::Request { index: 1, .. } => None,
+            TabKey::Request { source, index } => Some(req(source, index + 5)),
+            k => Some(k.clone()),
+        });
+        assert_eq!(keys(&t), [req(Path::new("c"), 5), req(Path::new("c"), 7)]);
+        assert_eq!(t.active_key(), Some(&req(Path::new("c"), 7)));
+        t.set_title(&req(Path::new("c"), 5), "x".into());
+        assert_eq!(t.iter().next().unwrap().title, "x");
     }
 
     #[test]

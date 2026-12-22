@@ -160,6 +160,15 @@ impl Chord {
     pub fn keystroke(self) -> String {
         self.keystroke_for(Platform::current())
     }
+
+    /// This chord bound to `action` everywhere in the app.
+    ///
+    /// `KeyBinding::new` only takes a literal, and a chord is spelled per
+    /// platform at runtime, so it goes through the fallible constructor instead.
+    pub fn bind(self, action: impl gpui::Action, cx: &gpui::App) -> gpui::KeyBinding {
+        gpui::KeyBinding::load(&self.keystroke(), Box::new(action), None, false, None, cx)
+            .expect("a Chord always spells a valid keystroke")
+    }
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 use super::{Chip, MetaRow, Note, header, label_cell};
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Keystroke, MouseButton,
-    ParentElement, SharedString, Styled, Window, div, prelude::*,
+    OperatingSystem, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 use rp_ui::layout::{card, divider, section_label};
 use rp_ui::theme::{self, FONT_MONO};
@@ -56,7 +56,7 @@ const MODIFIERS: [&str; 5] = [
     "fn",
 ];
 
-fn describe(keystroke: &Keystroke, is_held: bool) -> Shown {
+fn describe(keystroke: &Keystroke, is_held: bool, os: OperatingSystem) -> Shown {
     let m = keystroke.modifiers;
     let mut modifiers = Vec::new();
     for (on, name) in [m.control, m.alt, m.shift, m.platform, m.function]
@@ -71,7 +71,7 @@ fn describe(keystroke: &Keystroke, is_held: bool) -> Shown {
         key: keystroke.key.clone(),
         key_char: keystroke.key_char.clone(),
         modifiers: modifiers.join(" + "),
-        raw: keystroke.unparse(),
+        raw: keystroke.unparse(os),
         held: is_held,
     }
 }
@@ -101,7 +101,11 @@ impl Pane {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        push(&mut self.history, describe(&event.keystroke, event.is_held));
+        let os = cx.platform_info().os;
+        push(
+            &mut self.history,
+            describe(&event.keystroke, event.is_held, os),
+        );
         cx.notify();
     }
 }
@@ -325,7 +329,11 @@ mod tests {
 
     #[test]
     fn plain_key() {
-        let s = describe(&ks("a", Some("a"), Modifiers::none()), false);
+        let s = describe(
+            &ks("a", Some("a"), Modifiers::none()),
+            false,
+            OperatingSystem::Linux,
+        );
         assert_eq!(s.key, "a");
         assert_eq!(s.key_char.as_deref(), Some("a"));
         assert_eq!(s.modifiers, "");
@@ -335,7 +343,11 @@ mod tests {
 
     #[test]
     fn named_key_without_typed_character() {
-        let s = describe(&ks("enter", None, Modifiers::none()), true);
+        let s = describe(
+            &ks("enter", None, Modifiers::none()),
+            true,
+            OperatingSystem::Linux,
+        );
         assert_eq!(s.key, "enter");
         assert_eq!(s.key_char, None);
         assert!(s.held);
@@ -350,10 +362,10 @@ mod tests {
             platform: false,
             function: false,
         };
-        let s = describe(&ks("p", None, mods), false);
+        let s = describe(&ks("p", None, mods), false, OperatingSystem::Linux);
         assert_eq!(s.modifiers, "ctrl + alt + shift");
         // The raw form is GPUI's own keymap spelling, not ours.
-        assert_eq!(s.raw, ks("p", None, mods).unparse());
+        assert_eq!(s.raw, ks("p", None, mods).unparse(OperatingSystem::Linux));
         assert!(s.raw.contains("ctrl-") && s.raw.ends_with('p'));
     }
 
@@ -364,7 +376,11 @@ mod tests {
             let key = i.to_string();
             push(
                 &mut history,
-                describe(&ks(&key, None, Modifiers::none()), false),
+                describe(
+                    &ks(&key, None, Modifiers::none()),
+                    false,
+                    OperatingSystem::Linux,
+                ),
             );
         }
         assert_eq!(history.len(), HISTORY);

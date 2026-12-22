@@ -7,6 +7,8 @@
 //! them is cheaper than the flag would be.
 pub mod document;
 pub mod line;
+mod syntax;
 
 pub use document::Editor;
 pub use line::TextInput;
+pub use syntax::Syntax;

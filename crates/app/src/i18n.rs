@@ -67,6 +67,8 @@ pub struct I18n {
 impl I18n {
     pub fn new(locale: Locale) -> Self {
         let mut bundle = FluentBundle::new(vec![locale.id()]);
+        // No invisible direction marks around a file name in an error message.
+        bundle.set_use_isolating(false);
         let resource = FluentResource::try_new(locale.source().to_owned())
             .expect("embedded translation resource must be valid Fluent");
         bundle

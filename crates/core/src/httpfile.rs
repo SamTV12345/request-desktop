@@ -58,7 +58,7 @@ pub fn parse_with_vars(src: &str) -> Result<(Vec<Request>, Decls)> {
     let mut vars: Decls = Vec::new();
     let mut attached = 0usize;
     for (sep_name, lines, base) in split_blocks(src) {
-        if let Some(mut r) = parse_block(&lines, sep_name, base, out.len(), &mut vars)? {
+        if let Some((mut r, _)) = parse_block(&lines, sep_name, base, out.len(), &mut vars)? {
             // Declarations seen since the last request belong to this one, so a
             // parse -> serialize cycle can put them back.
             if attached < vars.len() {
@@ -131,13 +131,15 @@ fn loc(base: usize, i: usize, idx: usize, name: &Option<String>) -> String {
     }
 }
 
+/// The request and the index in `lines` of its request line, or `None` for a block
+/// holding only comments and declarations.
 fn parse_block(
     lines: &[&str],
     sep_name: Option<String>,
     base: usize,
     idx: usize,
     vars: &mut Decls,
-) -> Result<Option<Request>> {
+) -> Result<Option<(Request, usize)>> {
     let mut r = Request::default();
     let mut name = sep_name;
     let mut i = 0usize;
@@ -395,7 +397,7 @@ fn parse_block(
     }
 
     r.name = name.unwrap_or_else(|| r.url.clone());
-    Ok(Some(r))
+    Ok(Some((r, req_line)))
 }
 
 fn classify_body(text: &str, ctype: &str, method: &str, where_: &str) -> Result<Body> {
@@ -711,7 +713,7 @@ fn disp_param(disp: &str, want: &str) -> Option<String> {
 }
 
 /// `(base, params, indices of params written `k=` with an empty value)`.
-fn split_query(url: &str) -> (String, Vec<(String, String)>, Vec<usize>) {
+pub fn split_query(url: &str) -> (String, Vec<(String, String)>, Vec<usize>) {
     let Some((base, qs)) = url.split_once('?') else {
         return (url.to_string(), Vec::new(), Vec::new());
     };
@@ -756,66 +758,189 @@ pub fn serialize(reqs: &[Request]) -> String {
             out.push_str(&format!("< {p}\n"));
         }
 
-        out.push_str(&r.method);
-        out.push(' ');
-        out.push_str(&r.url);
-        if !r.query.is_empty() {
-            out.push('?');
-            let empty_eq = r.extra.get(K_QUERY_EQ).map(String::as_str).unwrap_or("");
-            let kept = |i: usize| empty_eq.split(',').any(|s| s.parse() == Ok(i));
-            let q: Vec<String> = r
-                .query
-                .iter()
-                .enumerate()
-                .map(|(i, (k, v))| match (v.is_empty(), kept(i)) {
-                    (true, false) => k.clone(),
-                    (true, true) => format!("{k}="),
-                    _ => format!("{k}={v}"),
-                })
-                .collect();
-            out.push_str(&q.join("&"));
-        }
-        if let Some(v) = r.extra.get(K_VERSION) {
-            out.push(' ');
-            out.push_str(v);
-        }
-        out.push('\n');
-
-        for (k, v) in &r.headers {
-            out.push_str(&format!("{k}: {v}\n"));
-        }
-        if let Some(ct) = implied_content_type(r) {
-            out.push_str(&format!("Content-Type: {ct}\n"));
-        }
-
-        let body = body_text(r);
-        if !body.is_empty() {
-            out.push('\n');
-            out.push_str(&body);
-            out.push('\n');
-        }
-        if let Some(s) = &r.post_response_script {
-            out.push_str(&format!("\n> {{%\n{s}\n%}}\n"));
-        }
-        if let Some(p) = r.extra.get(K_POST_SCRIPT_FILE) {
-            out.push_str(&format!("\n> {p}\n"));
-        }
-        if let Some(p) = r.extra.get(K_REDIRECT) {
-            out.push_str(&format!("\n>> {p}\n"));
-        }
-        if let Some(p) = r.extra.get(K_REDIRECT_FORCE) {
-            out.push_str(&format!("\n>>! {p}\n"));
-        }
-        if let Some(rf) = r.extra.get(K_RESPONSE_REF) {
-            out.push_str(&format!("\n<> {rf}\n"));
-        }
+        write_request(&mut out, r);
         out.push('\n');
     }
     out
 }
 
+/// The request line, headers, body and trailers — everything below the comments.
+fn write_request(out: &mut String, r: &Request) {
+    out.push_str(&r.method);
+    out.push(' ');
+    out.push_str(&r.url);
+    if !r.query.is_empty() {
+        out.push('?');
+        out.push_str(&query_items(r).join("&"));
+    }
+    if let Some(v) = r.extra.get(K_VERSION) {
+        out.push(' ');
+        out.push_str(v);
+    }
+    out.push('\n');
+
+    for (k, v) in &r.headers {
+        out.push_str(&format!("{k}: {v}\n"));
+    }
+    if let Some(ct) = implied_content_type(r) {
+        out.push_str(&format!("Content-Type: {ct}\n"));
+    }
+
+    let body = body_text(r);
+    if !body.is_empty() {
+        out.push('\n');
+        out.push_str(&body);
+        out.push('\n');
+    }
+    if let Some(s) = &r.post_response_script {
+        out.push_str(&format!("\n> {{%\n{s}\n%}}\n"));
+    }
+    if let Some(p) = r.extra.get(K_POST_SCRIPT_FILE) {
+        out.push_str(&format!("\n> {p}\n"));
+    }
+    if let Some(p) = r.extra.get(K_REDIRECT) {
+        out.push_str(&format!("\n>> {p}\n"));
+    }
+    if let Some(p) = r.extra.get(K_REDIRECT_FORCE) {
+        out.push_str(&format!("\n>>! {p}\n"));
+    }
+    if let Some(rf) = r.extra.get(K_RESPONSE_REF) {
+        out.push_str(&format!("\n<> {rf}\n"));
+    }
+}
+
+/// The query parameters as they are spelled in the file: `k=v`, `k=` or bare `k`.
+pub fn query_items(r: &Request) -> Vec<String> {
+    let empty_eq = r.extra.get(K_QUERY_EQ).map(String::as_str).unwrap_or("");
+    let kept = |i: usize| empty_eq.split(',').any(|s| s.parse() == Ok(i));
+    r.query
+        .iter()
+        .enumerate()
+        .map(|(i, (k, v))| match (v.is_empty(), kept(i)) {
+            (true, false) => k.clone(),
+            (true, true) => format!("{k}="),
+            _ => format!("{k}={v}"),
+        })
+        .collect()
+}
+
+/// The inverse of [`query_items`]: replace the parameters with `items`.
+pub fn set_query_items<'a>(r: &mut Request, items: impl IntoIterator<Item = &'a str>) {
+    let joined = items.into_iter().collect::<Vec<_>>().join("&");
+    let (_, query, empty_eq) = split_query(&format!("?{joined}"));
+    r.query = query;
+    if empty_eq.is_empty() {
+        r.extra.remove(K_QUERY_EQ);
+    } else {
+        let list: Vec<String> = empty_eq.iter().map(usize::to_string).collect();
+        r.extra.insert(K_QUERY_EQ.into(), list.join(","));
+    }
+}
+
+/// `src` with request `index` rewritten as `new` and every other line untouched.
+///
+/// [`serialize`] only knows what the model holds, so writing a whole file with it
+/// drops every plain comment. Saving one edited request must not do that to the
+/// other nine, nor to the notes above the edited one, which are kept verbatim.
+pub fn replace(src: &str, index: usize, new: &Request) -> Result<String> {
+    let bom = src.starts_with('\u{feff}');
+    let text = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let mut vars = Decls::new();
+    let mut seen = 0usize;
+    for (sep_name, lines, base) in split_blocks(text) {
+        let Some((old, at)) = parse_block(&lines, sep_name.clone(), base, seen, &mut vars)? else {
+            continue;
+        };
+        seen += 1;
+        if seen - 1 != index {
+            continue;
+        }
+        let all: Vec<&str> = text.lines().collect();
+        let start = base - 1;
+        let mut head: Vec<String> = lines[..at].iter().map(|l| l.to_string()).collect();
+
+        // What the comments above the request line already say; anything the
+        // request has beyond that was written below it and has to move up.
+        let mut said = Request::default();
+        let mut named = None;
+        for l in lines[..at]
+            .iter()
+            .map(|l| l.trim())
+            .filter(|t| is_comment(t))
+        {
+            apply_comment(l, &mut named, &mut said);
+        }
+        for (k, v) in &new.extra {
+            if k.starts_with('@') && !said.extra.contains_key(k) {
+                head.push(format!("# {k} {v}").trim_end().to_string());
+            }
+        }
+        if let Some(s) = &new.pre_request_script
+            && !lines[..at].iter().any(|l| is_inline_script(l.trim(), '<'))
+        {
+            head.extend(format!("< {{%\n{s}\n%}}").lines().map(str::to_string));
+        }
+
+        // The separator line sits just above the block, when there is one.
+        let mut before: Vec<String> = all[..start].iter().map(|l| l.to_string()).collect();
+        if new.name != old.name {
+            let directive = head.iter().position(|l| {
+                let t = l.trim();
+                let mut n = None;
+                if is_comment(t) {
+                    apply_comment(t, &mut n, &mut Request::default());
+                }
+                n.is_some()
+            });
+            match (directive, start) {
+                (Some(i), _) => head[i] = format!("# @name {}", new.name),
+                (None, 0) => head.push(format!("# @name {}", new.name)),
+                (None, _) => before[start - 1] = format!("### {}", new.name),
+            }
+        }
+
+        let mut tail = String::new();
+        write_request(&mut tail, new);
+        let end = start + lines.len();
+        let blanks = lines
+            .iter()
+            .rev()
+            .take_while(|l| l.trim().is_empty())
+            .count();
+        let mut out = before;
+        out.extend(head);
+        out.extend(tail.trim_end().lines().map(str::to_string));
+        out.extend(std::iter::repeat_n(String::new(), blanks));
+        out.extend(all[end..].iter().map(|l| l.to_string()));
+
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut done = out.join(eol) + eol;
+        if bom {
+            done.insert(0, '\u{feff}');
+        }
+        // A body line starting with `###` would cut the request in two.
+        if parse(&done)?.len() != parse(src)?.len() {
+            bail!("a line starting with `###` separates requests and cannot be part of one");
+        }
+        return Ok(done);
+    }
+    bail!("the file no longer holds request #{}", index + 1)
+}
+
+/// `src` with `new` appended as the last request.
+pub fn append(src: &str, new: &Request) -> String {
+    let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
+    let text = serialize(std::slice::from_ref(new));
+    let text = text.trim_end().lines().collect::<Vec<_>>().join(eol);
+    let kept = src.trim_end();
+    if kept.is_empty() {
+        return format!("{kept}{text}{eol}");
+    }
+    format!("{kept}{eol}{eol}{text}{eol}")
+}
+
 /// A Content-Type we must write out so `parse` recovers the same `Body` variant.
-fn implied_content_type(r: &Request) -> Option<&'static str> {
+pub(crate) fn implied_content_type(r: &Request) -> Option<&'static str> {
     if header(&r.headers, "content-type").is_some() {
         return None;
     }
@@ -893,6 +1018,81 @@ mod tests {
         let mut v = parse(src).expect("parse");
         assert_eq!(v.len(), 1, "expected one request in {src:?}");
         v.remove(0)
+    }
+
+    #[test]
+    fn replacing_one_request_leaves_every_other_line_alone() {
+        let src = "# notes on this file\n@base = https://x.test\n\n### First\n# keep me\n# @timeout 5\nGET {{base}}/a\nAccept: */*\n\n\n### Second\n// also kept\nGET {{base}}/b\n";
+        let mut r = parse(src).unwrap().remove(0);
+        r.url = "{{base}}/changed".into();
+        assert_eq!(
+            replace(src, 0, &r).unwrap(),
+            src.replace("{{base}}/a", "{{base}}/changed")
+        );
+        let mut r = parse(src).unwrap().remove(1);
+        r.name = "Renamed".into();
+        assert_eq!(
+            replace(src, 1, &r).unwrap(),
+            src.replace("### Second", "### Renamed")
+        );
+    }
+
+    #[test]
+    fn replacing_keeps_crlf_bom_and_a_name_directive() {
+        let src = "\u{feff}### Title\r\n# @name login\r\nPOST https://x.test/\r\n\r\n{\"a\":1}\r\n";
+        let mut r = parse(src).unwrap().remove(0);
+        r.name = "signIn".into();
+        assert_eq!(
+            replace(src, 0, &r).unwrap(),
+            src.replace("@name login", "@name signIn")
+        );
+    }
+
+    #[test]
+    fn directives_below_the_request_line_survive_a_replace() {
+        let src = "GET https://x.test/\n# @timeout 5\nAccept: a\n";
+        let r = parse(src).unwrap().remove(0);
+        assert_eq!(parse(&replace(src, 0, &r).unwrap()).unwrap()[0], r);
+    }
+
+    #[test]
+    fn a_replace_that_would_split_the_request_is_refused() {
+        let src = "POST https://x.test/\n\nhello\n";
+        let mut r = parse(src).unwrap().remove(0);
+        r.body = Body::Text("one\n### two\nGET https://y.test/".into());
+        assert!(replace(src, 0, &r).is_err());
+        assert!(replace(src, 7, &r).is_err());
+    }
+
+    #[test]
+    fn appending_adds_a_last_request() {
+        let new = Request {
+            name: "New".into(),
+            method: "GET".into(),
+            url: "https://y.test/".into(),
+            ..Default::default()
+        };
+        for src in [
+            "",
+            "# note\nGET https://x.test/",
+            "GET https://x.test/\n\n\n",
+        ] {
+            let out = append(src, &new);
+            assert!(out.starts_with(src.trim_end()));
+            assert_eq!(parse(&out).unwrap().last().unwrap().name, "New");
+        }
+    }
+
+    #[test]
+    fn query_items_round_trip_including_the_empty_spellings() {
+        let mut r = one("GET https://x.test/?a=1&b=&c\n");
+        let items = query_items(&r);
+        assert_eq!(items, ["a=1", "b=", "c"]);
+        let before = r.clone();
+        set_query_items(&mut r, items.iter().map(String::as_str));
+        assert_eq!(r, before);
+        set_query_items(&mut r, []);
+        assert!(r.query.is_empty() && !r.extra.contains_key(K_QUERY_EQ));
     }
 
     fn roundtrip(src: &str) {

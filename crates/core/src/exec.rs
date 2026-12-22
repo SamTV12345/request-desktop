@@ -77,6 +77,7 @@ fn following_client() -> &'static reqwest::Client {
 }
 
 pub async fn send(req: &Request, vars: &Vars) -> Result<Response> {
+    let req = &without_disabled(req);
     let mut r = interp_request(req, vars);
     check_resolved(req, vars)?;
     r.auth = resolve_auth(&r).await?;
@@ -106,6 +107,31 @@ pub async fn send(req: &Request, vars: &Vars) -> Result<Response> {
         body,
         duration_ms,
     })
+}
+
+/// A `.bru` request as Bruno sends it.
+///
+/// The file marks a switched-off header, parameter or form field with `~`, and
+/// states the parameters twice: in a block and in the URL. Sent as parsed, the
+/// disabled ones went out and the others went out double.
+fn without_disabled(req: &Request) -> std::borrow::Cow<'_, Request> {
+    if !req.extra.contains_key("meta.type") {
+        // A `.http` file has neither notion, and `~` is a legal character there.
+        return std::borrow::Cow::Borrowed(req);
+    }
+    let mut r = req.clone();
+    let on = |(k, _): &(String, String)| !k.starts_with('~');
+    r.headers.retain(on);
+    r.query.retain(on);
+    match &mut r.body {
+        Body::Form(pairs) => pairs.retain(on),
+        Body::MultipartForm(fields) => fields.retain(|f| !f.name.starts_with('~')),
+        _ => {}
+    }
+    if r.url.contains('?') {
+        r.query.clear();
+    }
+    std::borrow::Cow::Owned(r)
 }
 
 /// Carry out a `>> file` / `>>! file` response redirect, if the request has one.
@@ -159,6 +185,29 @@ fn check_resolved(req: &Request, vars: &Vars) -> Result<()> {
     for (k, v) in req.headers.iter().chain(req.query.iter()) {
         scan(k);
         scan(v);
+    }
+    match &req.auth {
+        Auth::None | Auth::Inherit => {}
+        Auth::Basic { username, password } => {
+            scan(username);
+            scan(password);
+        }
+        Auth::Bearer { token } => scan(token),
+        Auth::ApiKey { key, value, .. } => {
+            scan(key);
+            scan(value);
+        }
+        Auth::OAuth2(o) => {
+            // Only what the token request uses.
+            for s in [
+                &o.access_token_url,
+                &o.client_id,
+                &o.client_secret,
+                &o.scope,
+            ] {
+                scan(s);
+            }
+        }
     }
     match &req.body {
         Body::Json(s) | Body::Text(s) | Body::Xml(s) | Body::Sparql(s) => scan(s),
@@ -995,6 +1044,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bru_request_goes_out_without_its_disabled_parts() {
+        let src = "meta {\n  name: a\n  type: http\n}\n\npost {\n  url: https://x.test/?a=1\n  body: formUrlEncoded\n}\n\nparams:query {\n  a: 1\n  ~b: 2\n}\n\nheaders {\n  x-on: 1\n  ~x-off: {{gone}}\n}\n\nbody:form-urlencoded {\n  c: 3\n  ~d: 4\n}\n";
+        let r = crate::bru::parse(src).unwrap();
+        let sent = without_disabled(&r);
+        // A disabled entry's unknown variable is nobody's problem.
+        check_resolved(&sent, &Vars::new()).unwrap();
+        let built = build_request(&sent).unwrap();
+        assert_eq!(built.url().query(), Some("a=1"));
+        assert_eq!(built.headers()["x-on"], "1");
+        assert!(
+            built
+                .headers()
+                .iter()
+                .all(|(k, _)| !k.as_str().contains("off"))
+        );
+        assert_eq!(body_str(&built), "c=3");
+    }
+
+    #[test]
     fn unresolved_variables_are_named_not_swallowed() {
         let vars = Vars::from([("host".into(), "http://x".into())]);
 
@@ -1018,6 +1086,17 @@ mod tests {
 
         // Fully resolved requests pass.
         assert!(check_resolved(&req("GET", "{{host}}/api"), &vars).is_ok());
+    }
+
+    /// `Bearer {{token}}` used to go out with the braces in it.
+    #[test]
+    fn an_unresolved_variable_in_the_auth_is_named_too() {
+        let mut r = req("GET", "https://x.test/");
+        r.auth = Auth::Bearer {
+            token: "{{authToken}}".into(),
+        };
+        let e = check_resolved(&r, &Vars::new()).unwrap_err().to_string();
+        assert!(e.contains("authToken"), "{e}");
     }
 
     #[test]
