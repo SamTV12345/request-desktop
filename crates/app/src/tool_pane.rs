@@ -274,8 +274,9 @@ impl ToolPane {
             Input::Area(e) => Self::field(t, f.label)
                 .flex_1()
                 // A floor: several document fields plus the result card no
-                // longer add up to more than the window.
-                .min_h(size::CARD_MIN_H)
+                // longer add up to more than the window. The editor's own 90px plus
+                // the label, or its lower edge is cut off.
+                .min_h(px(116.))
                 .child(
                     div()
                         .flex()

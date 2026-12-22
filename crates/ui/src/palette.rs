@@ -48,8 +48,9 @@ actions!(
 /// `Toggle` is bound with no context so it works wherever focus happens to be —
 /// including inside a text field, which is where it usually is.
 pub fn bind_keys(cx: &mut App, open: Chord) {
+    let toggle = open.bind(Toggle, cx);
     cx.bind_keys([
-        KeyBinding::new(&open.keystroke(), Toggle, None),
+        toggle,
         KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(CONTEXT)),
         KeyBinding::new("up", SelectPrev, Some(CONTEXT)),
@@ -265,6 +266,8 @@ const CARD_W: Pixels = px(616.);
 const CARD_TOP: Pixels = px(88.);
 /// Ceiling on the list, so 86 tools scroll instead of running off the screen.
 const LIST_MAX_H: Pixels = px(396.);
+/// Roughly what a `section_label` takes; an estimate only shows as a sliver of card.
+const GROUP_LABEL_H: Pixels = px(36.);
 
 pub struct Palette {
     pub id: ElementId,
@@ -346,6 +349,9 @@ impl Palette {
             // plus every request and environment — and building all of it on every
             // keystroke is work the card has no room to show.
             let rows = self.rows.clone();
+            let heads = (0..rows.len()).filter(|&i| leads_group(&rows, i)).count();
+            let height =
+                (control::MD * rows.len() as f32 + GROUP_LABEL_H * heads as f32).min(LIST_MAX_H);
             gpui::list(self.list.clone(), move |i, _window, _cx| {
                 let Some(row) = rows.get(i) else {
                     // The count comes from `rows`, so this cannot happen — and a
@@ -401,18 +407,20 @@ impl Palette {
                     .on_click(move |_, window, cx| on_choose(i, window, cx));
                 // The group's label rides along with the row that leads it, so one
                 // item stays one row. See `leads_group`.
-                if leads_group(&rows, i) {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(section_label(t, row.group.clone()))
-                        .child(line)
-                        .into_any_element()
-                } else {
-                    line.into_any_element()
-                }
+                // Full width, because a list item is otherwise as wide as its text.
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .when(leads_group(&rows, i), |d| {
+                        d.child(section_label(t, row.group.clone()))
+                    })
+                    .child(line)
+                    .into_any_element()
             })
-            .max_h(LIST_MAX_H)
+            // A list has no height of its own, and in a card sized by its content that
+            // is none at all — so it is told, from what its rows are known to take.
+            .h(height)
             .into_any_element()
         };
         gpui::deferred(
@@ -424,6 +432,7 @@ impl Palette {
                     .w(window.viewport_size().width)
                     .h(window.viewport_size().height)
                     .flex()
+                    .items_start()
                     .justify_center()
                     .pt(CARD_TOP)
                     .px(space::S4)

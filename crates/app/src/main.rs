@@ -15,11 +15,12 @@
 // keeps its console, which is right — it is a server.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth_form;
 mod calendar;
 mod log;
 // The design system. Everything about how this app looks lives in `rp-ui`.
 use crate::log::note;
-use rp_ui::button::{Button, Tone, check_box, seg_option, seg_track};
+use rp_ui::button::{Button, Size as ButtonSize, Tone, check_box, seg_option, seg_track};
 use rp_ui::data::method_badge;
 use rp_ui::fonts::fonts;
 use rp_ui::fonts::resolve_fonts;
@@ -50,9 +51,10 @@ use gpui::{
     PathPromptOptions, Pixels, Render, SharedString, Styled, WeakEntity, Window, WindowBounds,
     WindowOptions, div, prelude::*, px, size, uniform_list,
 };
-use request_pane::RequestPane;
+use request_pane::{Origin, RequestPane};
+use rp_core::edit::Format;
 use rp_core::interp::Vars;
-use rp_core::{Environment, Request, bru, httpfile, vars};
+use rp_core::{Auth, Environment, Request, bru, vars};
 use rp_devtools::Tool;
 use rp_store::{Store, WindowSession};
 use std::path::Path;
@@ -466,6 +468,8 @@ struct Source {
     /// File name, for the group header. Kept rather than derived per frame.
     label: SharedString,
     requests: Vec<Request>,
+    /// The file each request is in, for a collection; see [`session::Loaded`].
+    paths: Vec<std::path::PathBuf>,
     declared: Vec<(String, String)>,
     /// Why this source did not load, if it did not. Held per source so one broken
     /// file does not take the others' requests off the screen with it.
@@ -486,6 +490,7 @@ impl Source {
             label: label.into(),
             path,
             requests: Vec::new(),
+            paths: Vec::new(),
             declared: Vec::new(),
             error: None,
             stamp: None,
@@ -504,6 +509,7 @@ impl Source {
         match session::load(&self.path) {
             Ok(loaded) => {
                 self.requests = loaded.requests;
+                self.paths = loaded.paths;
                 self.declared = loaded.declared;
                 self.error = None;
             }
@@ -522,6 +528,22 @@ impl Source {
     }
 }
 
+/// One line of the variables pane.
+#[derive(Clone)]
+struct VarRow {
+    name: String,
+    input: Entity<TextInput>,
+    /// The value it started with, or `None` for one added by hand. An input that
+    /// says something else has been edited, and an edit outranks the file.
+    seed: Option<String>,
+}
+
+impl VarRow {
+    fn edited(&self, cx: &App) -> bool {
+        self.seed.as_deref() != Some(self.input.read(cx).text())
+    }
+}
+
 struct Workspace {
     section: Section,
     /// Every open request file, in the order they were opened.
@@ -535,8 +557,9 @@ struct Workspace {
     /// from one directory offer one set of environments, not two identical ones.
     environments: Vec<Environment>,
     selected_env: Option<usize>,
-    /// Editable variable rows: name plus a live value editor.
-    var_rows: Vec<(String, Entity<TextInput>)>,
+    var_rows: Vec<VarRow>,
+    /// The name of a variable about to be added.
+    new_var: Entity<TextInput>,
     /// Values captured from earlier responses via `client.global.set`. These
     /// win over the environment, which is how an auth token flows forward.
     captured: Vec<(String, String)>,
@@ -603,6 +626,9 @@ struct Workspace {
     /// many tabs fit. Written by the strip's measuring `canvas` — see
     /// `rp_ui::TabStrip::on_measure`.
     tab_strip_width: Pixels,
+    /// Focused whenever nothing else is. A key binding is dispatched from the focused
+    /// element upward, so with no focus at all ⌘K and ⌘1…⌘9 reach nobody.
+    root_focus: gpui::FocusHandle,
     /// The tab menu's focus, so Escape reaches it. Per window, like all focus.
     menu_focus: gpui::FocusHandle,
     /// Width of the list column, dragged by the handle beside it.
@@ -677,6 +703,7 @@ impl Workspace {
             environments: Vec::new(),
             selected_env: None,
             var_rows: Vec::new(),
+            new_var: cx.new(|cx| TextInput::new(cx, i18n::text(cx, "variable-name"))),
             captured: Vec::new(),
             tool_query,
             update: None,
@@ -694,6 +721,7 @@ impl Workspace {
             tab_menu: None,
             tab_overflow: None,
             tab_strip_width: px(0.),
+            root_focus: cx.focus_handle(),
             menu_focus: cx.focus_handle(),
             sidebar_width: stored_sidebar_width(cx),
             resizing: None,
@@ -878,9 +906,9 @@ impl Workspace {
             .or_else(|| {
                 self.sources
                     .is_empty()
-                    .then(|| SharedString::from("nothing open"))
+                    .then(|| SharedString::from(i18n::text(cx, "nothing-open")))
             });
-        self.rebuild_var_rows(cx);
+        self.rebuild_var_rows(true, cx);
         cx.defer(save_session);
         cx.notify();
     }
@@ -896,27 +924,11 @@ impl Workspace {
         if stale.is_empty() {
             return;
         }
+        // Tabs that still resolve are left alone, which is what keeps a half-typed
+        // body alive across someone else's save.
         for path in &stale {
-            if let Some(source) = self.sources.iter_mut().find(|s| s.path == *path) {
-                source.reload();
-            }
+            self.reload_source(path);
         }
-        // A reloaded file may have fewer requests than it had, so a tab pointing
-        // past the end has to go — otherwise it would render an empty pane and
-        // send nothing. Tabs that still resolve are left alone, which is what
-        // keeps a half-typed body alive across someone else's save.
-        let counts: Vec<(std::path::PathBuf, usize)> = self
-            .sources
-            .iter()
-            .map(|s| (s.path.clone(), s.requests.len()))
-            .collect();
-        self.request_tabs.retain(|k| match k {
-            TabKey::Request { source, index } => counts
-                .iter()
-                .find(|(p, _)| p == source)
-                .is_some_and(|(_, n)| index < n),
-            _ => true,
-        });
         self.after_sources_changed(cx);
     }
 
@@ -942,14 +954,34 @@ impl Workspace {
         };
         let title = SharedString::from(req.name.clone());
         let vars = self.effective_vars(path, cx);
-        // The directory the file came from, so a `>> file` redirect in it resolves
-        // where the author meant.
-        let base_dir = if path.is_dir() {
-            Some(path.to_path_buf())
-        } else {
-            path.parent().map(Path::to_path_buf)
+        let file = self
+            .source_at(path)
+            .and_then(|s| s.paths.get(i))
+            .cloned()
+            .unwrap_or_else(|| path.to_path_buf());
+        let origin = Origin {
+            format: match session::kind_of(path) {
+                session::Kind::Http => Format::Http,
+                _ => Format::Bru,
+            },
+            // Bruno resolves an upload against the collection, not the request.
+            base_dir: if path.is_dir() {
+                Some(path.to_path_buf())
+            } else {
+                path.parent().map(Path::to_path_buf)
+            },
+            file: file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
+            inherited: if path.is_dir() {
+                bru::inherited_auth(path, &file)
+            } else {
+                Auth::None
+            },
         };
-        let pane = cx.new(|cx| RequestPane::new(req, vars, base_dir, cx));
+        let pane = cx.new(|cx| RequestPane::new(req, vars, origin, cx));
         // A finished response may carry variables for the next request, so watch
         // the pane for them.
         cx.observe(&pane, |this, pane, cx| this.capture_from(&pane, cx))
@@ -1041,7 +1073,7 @@ impl Workspace {
             return;
         }
         self.palette_open = false;
-        window.blur();
+        window.blur(cx);
         cx.notify();
     }
 
@@ -1096,7 +1128,7 @@ impl Workspace {
             palette::Choice::Environment(i) => {
                 if i < self.environments.len() {
                     self.selected_env = Some(i);
-                    self.rebuild_var_rows(cx);
+                    self.rebuild_var_rows(false, cx);
                 }
             }
             palette::Choice::Vars => {
@@ -1209,12 +1241,14 @@ impl Workspace {
         self.add_source(path, cx);
     }
 
-    /// Rebuild the editable variable rows from the selected environment plus
-    /// any in-file `@name = value` declarations.
     /// Rebuild the editable rows from the selected environment plus the loaded
     /// file's declarations. Takes no argument: the declarations live on `self`, so
     /// a caller cannot forget them the way the environment chip used to.
-    fn rebuild_var_rows(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// `keep_edits` for a rebuild the user did not ask for, such as a file changing
+    /// on disk. Switching the environment shows that environment's values instead.
+    /// Variables added by hand belong to neither and always stay.
+    fn rebuild_var_rows(&mut self, keep_edits: bool, cx: &mut Context<Self>) {
         // Every open file's declarations, in file order, so the rows show what is
         // actually in play. A name in two files appears once with the later file's
         // value; sending still uses the request's own file — see `effective_vars`.
@@ -1236,16 +1270,41 @@ impl Workspace {
                 None => seeded.push((name.clone(), value.clone())),
             }
         }
-        self.var_rows.clear();
+        let mut old = std::mem::take(&mut self.var_rows);
         for (name, value) in seeded {
-            let input = cx.new(|cx| {
-                let mut i = TextInput::new(cx, i18n::text(cx, "value-placeholder"));
-                i.set_text(value, cx);
-                i
-            });
-            cx.observe(&input, |_, _, cx| cx.notify()).detach();
-            self.var_rows.push((name, input));
+            if let Some(at) = old.iter().position(|r| r.name == name) {
+                let mut row = old.swap_remove(at);
+                if keep_edits && row.edited(cx) {
+                    row.seed = Some(value);
+                    self.var_rows.push(row);
+                    continue;
+                }
+            }
+            self.push_var(name, Some(value), cx);
         }
+        old.retain(|r| r.seed.is_none());
+        self.var_rows.append(&mut old);
+    }
+
+    fn push_var(&mut self, name: String, seed: Option<String>, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new(cx, i18n::text(cx, "value-placeholder")).highlight_vars();
+            i.set_text(seed.clone().unwrap_or_default(), cx);
+            i
+        });
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        self.var_rows.push(VarRow { name, input, seed });
+    }
+
+    /// Add the variable named in the pane's last field.
+    fn add_var(&mut self, cx: &mut Context<Self>) {
+        let name = self.new_var.read(cx).text().trim().to_string();
+        if name.is_empty() || self.var_rows.iter().any(|r| r.name == name) {
+            return;
+        }
+        self.push_var(name, None, cx);
+        self.new_var.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
     }
 
     /// What the executor actually gets: rows as edited, then captured values.
@@ -1258,12 +1317,16 @@ impl Workspace {
     /// because the environment is shared and a captured token is the point.
     fn effective_vars(&self, path: &Path, cx: &gpui::App) -> Vars {
         let mut out = Vars::new();
-        for (name, input) in &self.var_rows {
-            out.insert(name.clone(), input.read(cx).text().to_string());
+        for row in &self.var_rows {
+            out.insert(row.name.clone(), row.input.read(cx).text().to_string());
         }
         if let Some(source) = self.source_at(path) {
             for (name, value) in &source.declared {
-                out.insert(name.clone(), value.clone());
+                // Unless the row was edited: then what it says is what is meant.
+                let edited = |r: &VarRow| r.name == *name && r.edited(cx);
+                if !self.var_rows.iter().any(edited) {
+                    out.insert(name.clone(), value.clone());
+                }
             }
         }
         for (name, value) in &self.captured {
@@ -1295,38 +1358,103 @@ impl Workspace {
     }
 
     /// Write the pane's edits back to the file they came from.
-    ///
-    /// ponytail: only single-file sources are writable. A Bruno collection is
-    /// many files and each request would have to be written to its own path —
-    /// that needs `Item::Request`'s path threaded through the flat sidebar,
-    /// which is the change to make when folder editing lands.
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some((path, i, pane)) = self.active_request() else {
             return;
         };
-        if path.is_dir() {
-            self.error = Some("saving into a collection folder is not wired up yet".into());
-            cx.notify();
-            return;
+        let edited = pane.read(cx).for_file(cx);
+        let file = self.source_at(&path).and_then(|s| s.paths.get(i)).cloned();
+        match session::save(&path, file.as_deref(), i, &edited) {
+            Ok(()) => {
+                self.request_tabs.set_title(
+                    &TabKey::Request {
+                        source: path.clone(),
+                        index: i,
+                    },
+                    edited.name.into(),
+                );
+                self.reload_source(&path);
+                self.after_sources_changed(cx);
+                let saved = file.unwrap_or(path);
+                self.error = Some(
+                    i18n::text_args(cx, "saved", &[("file", &saved.display().to_string())]).into(),
+                );
+            }
+            Err(e) => self.error = Some(format!("{e:#}").into()),
         }
-        let edited = pane.read(cx).edited(cx);
+        cx.notify();
+    }
+
+    /// Add a request to an open source and open it.
+    fn new_request(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match session::add_request(path, &i18n::text(cx, "new-request")) {
+            Ok(index) => {
+                if self.source_at(path).is_some() {
+                    self.reload_source(path);
+                    self.after_sources_changed(cx);
+                } else {
+                    self.add_source(path, cx);
+                }
+                self.open_request(path, index, cx);
+            }
+            Err(e) => self.error = Some(format!("{e:#}").into()),
+        }
+        cx.notify();
+    }
+
+    /// Ask for a new `.http` file and put a first request in it.
+    fn new_file(&mut self, cx: &mut Context<Self>) {
+        let dir = self
+            .sources
+            .last()
+            .and_then(|s| s.path.parent().map(Path::to_path_buf))
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some("requests.http"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut path))) = rx.await {
+                if path.extension().is_none() {
+                    path.set_extension("http");
+                }
+                this.update(cx, |this, cx| this.new_request(&path, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Re-read one source and keep its open tabs on the requests they show.
+    fn reload_source(&mut self, path: &Path) {
         let Some(source) = self.sources.iter_mut().find(|s| s.path == path) else {
             return;
         };
-        if i >= source.requests.len() {
+        let before = std::mem::take(&mut source.paths);
+        source.reload();
+        if source.error.is_some() {
+            // Nothing was read, so nothing moved.
+            source.paths = before;
             return;
         }
-        source.requests[i] = edited;
-        let text = if path.extension().is_some_and(|e| e == "bru") {
-            bru::serialize(&source.requests[i])
-        } else {
-            httpfile::serialize(&source.requests)
-        };
-        match std::fs::write(&path, text) {
-            Ok(()) => self.error = Some(format!("saved {}", path.display()).into()),
-            Err(e) => self.error = Some(e.to_string().into()),
-        }
-        cx.notify();
+        let count = source.requests.len();
+        let now = &source.paths;
+        self.request_tabs.rekey(|key| match key {
+            TabKey::Request { source, index } if source == path => {
+                // By file where each request has one. In a `.http` file only the
+                // position tells them apart; a tab past the end has to go, or it
+                // would render an empty pane and send nothing.
+                let index = match before.get(*index) {
+                    Some(file) => now.iter().position(|p| p == file)?,
+                    None => Some(*index).filter(|i| *i < count)?,
+                };
+                Some(TabKey::Request {
+                    source: source.clone(),
+                    index,
+                })
+            }
+            other => Some(other.clone()),
+        });
+        // Both hold positions in the strip that may just have shrunk.
+        self.tab_menu = None;
+        self.tab_overflow = None;
     }
 
     /// The file dialog. `add` keeps what is already open and appends; without it
@@ -1369,9 +1497,9 @@ impl Workspace {
         // ponytail: `folder` stands in for the mockup's arrow-into-bar glyph.
         // Adding an icon means adding an asset, and `assets/` has another owner.
         for (label, glyph, section) in [
-            ("Requests", "folder", Section::Requests),
-            ("Tools", "wrench", Section::Tools),
-            ("Time", "clock", Section::Track),
+            ("requests", "folder", Section::Requests),
+            ("tools", "wrench", Section::Tools),
+            ("time", "clock", Section::Track),
         ] {
             let active = self.section == section;
             // Selected is a solid accent tile with ground-coloured ink — not a
@@ -1402,7 +1530,7 @@ impl Workspace {
                     // svg does not inherit the container's text colour, so the
                     // glyph is tinted on the element itself or it paints nothing.
                     .child(icon_tinted(glyph, shell::RAIL_ICON, ink))
-                    .child(label)
+                    .child(i18n::text(cx, label))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(section, cx))),
             );
         }
@@ -1533,6 +1661,8 @@ impl Workspace {
         for source in &self.sources {
             let path = source.path.clone();
             let mut mine: Vec<RequestRow> = Vec::new();
+            let mut matched = 0usize;
+            let mut folder = String::new();
             for (i, r) in source.requests.iter().enumerate() {
                 if !query.is_empty()
                     && !r.name.to_lowercase().contains(&query)
@@ -1541,6 +1671,18 @@ impl Workspace {
                 {
                     continue;
                 }
+                // A collection's folders, as a heading wherever the folder changes.
+                let here = source
+                    .paths
+                    .get(i)
+                    .and_then(|p| p.parent()?.strip_prefix(&source.path).ok())
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                if here != folder {
+                    mine.push(RequestRow::Folder(here.clone().into()));
+                    folder = here;
+                }
+                matched += 1;
                 mine.push(RequestRow::Request {
                     active: open
                         == Some(TabKey::Request {
@@ -1553,7 +1695,7 @@ impl Workspace {
                     method: SharedString::from(r.method.clone()),
                 });
             }
-            shown += mine.len();
+            shown += matched;
             // A search that matches nothing in this file hides the file; without a
             // search an empty file still shows, so "it opened and holds nothing" is
             // visible rather than looking like it failed to open.
@@ -1569,6 +1711,12 @@ impl Workspace {
             });
             if !source.collapsed {
                 rows.append(&mut mine);
+                if query.is_empty() && session::can_add(&path) {
+                    rows.push(RequestRow::New {
+                        path: path.clone(),
+                        label: i18n::text(cx, "new-request").into(),
+                    });
+                }
             }
             if let Some(why) = source.error.clone() {
                 rows.push(RequestRow::Error(why));
@@ -1576,9 +1724,22 @@ impl Workspace {
         }
         let empty = files == 0;
         let count: SharedString = if query.is_empty() {
-            format!("{} files", self.sources.len()).into()
+            i18n::text_args(
+                cx,
+                "files-open",
+                &[("files", &self.sources.len().to_string())],
+            )
+            .into()
         } else {
-            format!("{shown} of {} files", self.sources.len()).into()
+            i18n::text_args(
+                cx,
+                "requests-found",
+                &[
+                    ("found", &shown.to_string()),
+                    ("files", &self.sources.len().to_string()),
+                ],
+            )
+            .into()
         };
         sidebar(t, self.sidebar_width)
             .child(section(cx, t, i18n::text(cx, "collection")))
@@ -1591,6 +1752,7 @@ impl Workspace {
                     .pb(space::S2)
                     .child(
                         Button::new("open-file", i18n::text(cx, "open"))
+                            .size(ButtonSize::Sm)
                             .icon("file")
                             .render(
                                 t,
@@ -1602,6 +1764,7 @@ impl Workspace {
                     // have different buttons.
                     .child(
                         Button::new("add-file", i18n::text(cx, "add"))
+                            .size(ButtonSize::Sm)
                             .icon("plus")
                             .render(
                                 t,
@@ -1610,6 +1773,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("open-dir", i18n::text(cx, "folder"))
+                            .size(ButtonSize::Sm)
                             .icon("folder")
                             .render(
                                 t,
@@ -1617,7 +1781,14 @@ impl Workspace {
                             ),
                     )
                     .child(
+                        Button::new("new-file", i18n::text(cx, "new-file"))
+                            .size(ButtonSize::Sm)
+                            .icon("plus")
+                            .render(t, cx.listener(|this, _, _, cx| this.new_file(cx))),
+                    )
+                    .child(
                         Button::new("open-vars", i18n::text(cx, "variables"))
+                            .size(ButtonSize::Sm)
                             .icon("settings")
                             .render(
                                 t,
@@ -1629,6 +1800,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("save", i18n::text(cx, "save"))
+                            .size(ButtonSize::Sm)
                             .icon("save")
                             .tone(Tone::Primary)
                             .render(t, cx.listener(|this, _, _, cx| this.save(cx))),
@@ -1670,14 +1842,14 @@ impl Workspace {
                     t,
                     "folder",
                     if self.sources.is_empty() {
-                        "Nothing loaded"
+                        i18n::text(cx, "nothing-loaded")
                     } else {
-                        "No match"
+                        i18n::text(cx, "no-match")
                     },
                     if self.sources.is_empty() {
-                        "Open a .http file or a Bruno collection, and add more with Add…"
+                        i18n::text(cx, "nothing-loaded-hint")
                     } else {
-                        "Nothing in the open files matches that search."
+                        i18n::text(cx, "no-match-hint")
                     },
                 )
                 .into_any_element()
@@ -1692,7 +1864,14 @@ impl Workspace {
                 let ws = cx.weak_entity();
                 gpui::list(self.request_list.clone(), move |i, _window, _cx| {
                     match rows.get(i) {
-                        Some(row) => request_row(t, &ws, row),
+                        // A list item is only as wide as its content, and these
+                        // rows are meant to fill the column.
+                        Some(row) => div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(request_row(t, &ws, row))
+                            .into_any_element(),
                         // The count comes from `rows`; a render path is the
                         // wrong place to prove that with a panic.
                         None => div().into_any_element(),
@@ -1737,7 +1916,7 @@ impl Workspace {
                     .child(SharedString::from(env.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected_env = Some(i);
-                        this.rebuild_var_rows(cx);
+                        this.rebuild_var_rows(false, cx);
                         cx.notify();
                     })),
             );
@@ -1748,7 +1927,7 @@ impl Workspace {
         // what is left, so a wide pane lays them out side by side instead of one
         // long column of short boxes.
         let mut rows = Vec::with_capacity(self.var_rows.len());
-        for (name, input) in &self.var_rows {
+        for VarRow { name, input, .. } in &self.var_rows {
             rows.push(
                 div()
                     .flex()
@@ -1811,6 +1990,20 @@ impl Workspace {
                         .child(i18n::text(cx, "none-environment")),
                 )
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(space::S2)
+                    .max_w(size::GRID_CELL_MAX * 1.4)
+                    .child(div().flex_1().min_w_0().child(self.new_var.clone()))
+                    .child(
+                        Button::new("add-var", i18n::text(cx, "add-variable"))
+                            .icon("plus")
+                            .render(t, cx.listener(|this, _, _, cx| this.add_var(cx))),
+                    ),
+            )
             .when(!caught.is_empty(), |d| {
                 d.child(
                     section(cx, t, i18n::text(cx, "captured-from-responses"))
@@ -2117,7 +2310,13 @@ impl Workspace {
                 active,
                 slot,
                 pinned,
-            } => Self::tool_row(t, ws, tool, active, slot, pinned).into_any_element(),
+                // The row has margins, and a list item is as wide as the list without them.
+            } => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(Self::tool_row(t, ws, tool, active, slot, pinned))
+                .into_any_element(),
         }
     }
 
@@ -2286,8 +2485,8 @@ impl Workspace {
                     ws.environments = environments;
                     ws.selected_env = selected_env;
                     ws.captured = captured;
-                    for (_, input) in &var_rows {
-                        cx.observe(input, |_, _, cx| cx.notify()).detach();
+                    for row in &var_rows {
+                        cx.observe(&row.input, |_, _, cx| cx.notify()).detach();
                     }
                     ws.var_rows = var_rows;
                     if let Content::Request(pane) = &tab.content {
@@ -2302,38 +2501,57 @@ impl Workspace {
                 })
             },
         );
-        if opened.is_err() {
-            self.error = Some("could not open a new window".into());
-        }
-        cx.defer(save_session);
+        // The window opens on a later turn, so the session is saved once it is
+        // there: a snapshot taken now would hold the tab in neither window.
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = opened {
+                    note!("could not open a new window: {e:#}");
+                    this.error = Some("could not open a new window".into());
+                }
+                cx.defer(save_session);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 }
 
-/// Open a window, restoring `session` into it when there is one.
+/// Open a window, restoring `session` into it when there is one and then opening
+/// `files`, the ones named on the command line.
 ///
 /// A window that fails to open is logged, not fatal: with a stored session of
 /// several windows, one failure must not take the others down.
-fn open_workspace(session: Option<WindowSession>, cx: &mut App) {
+fn open_workspace(session: Option<WindowSession>, files: Vec<std::path::PathBuf>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             cx.new(|cx| {
                 let mut ws = Workspace::new(cx);
                 if let Some(session) = session {
                     ws.restore(&session, window, cx);
                 }
+                for file in &files {
+                    ws.section = Section::Requests;
+                    ws.add_source(file, cx);
+                }
                 ws
             })
         },
     );
-    if let Err(e) = opened {
-        note!("could not open a window: {e:#}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(e) = opened.await {
+            note!("could not open a window: {e:#}");
+        }
+    })
+    .detach();
 }
 
 /// `h6` with the face that is actually installed.
@@ -2463,7 +2681,12 @@ fn ground_switch(cx: &App) -> impl IntoElement + use<> {
 /// The settings window, if one is open. Stored so the gear focuses it instead of
 /// opening a second copy — the bug this button always ships with.
 #[derive(Default)]
-struct SettingsWindow(Option<gpui::WindowHandle<Settings>>);
+struct SettingsWindow {
+    handle: Option<gpui::WindowHandle<Settings>>,
+    /// Asked for, not there yet: a window opens on a later turn, and a second
+    /// click in between must not open a second one.
+    opening: bool,
+}
 
 impl Global for SettingsWindow {}
 
@@ -2471,7 +2694,11 @@ impl Global for SettingsWindow {}
 fn open_settings(cx: &mut App) {
     // `update` fails once the window is closed, which is how a stale handle is
     // told apart from a live one.
-    if let Some(handle) = cx.try_global::<SettingsWindow>().and_then(|s| s.0)
+    let current = cx.default_global::<SettingsWindow>();
+    if current.opening {
+        return;
+    }
+    if let Some(handle) = current.handle
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -2482,16 +2709,30 @@ fn open_settings(cx: &mut App) {
     // it started with. The body scrolls, so a narrow drag or a future section
     // cannot cut content off.
     let bounds = Bounds::centered(None, size(px(680.), px(620.)), cx);
-    match cx.open_window(
+    cx.default_global::<SettingsWindow>().opening = true;
+    let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         },
         |_, cx| cx.new(Settings::new),
-    ) {
-        Ok(handle) => cx.set_global(SettingsWindow(Some(handle))),
-        Err(e) => note!("could not open settings: {e:#}"),
-    }
+    );
+    cx.spawn(async move |cx| {
+        let handle = match opened.await {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                note!("could not open settings: {e:#}");
+                None
+            }
+        };
+        cx.update(|cx| {
+            cx.set_global(SettingsWindow {
+                handle,
+                opening: false,
+            })
+        });
+    })
+    .detach();
 }
 
 /// The settings window's root: the ground, the agent's way in, and the Jira
@@ -3398,6 +3639,9 @@ impl Render for Workspace {
             let vars = self.effective_vars(&path, cx);
             pane.update(cx, |pane, _| pane.set_vars(vars));
         }
+        if window.focused(cx).is_none() {
+            window.focus(&self.root_focus, cx);
+        }
         let t = theme::theme(cx);
         let rail = self.rail(cx);
         // Built here, not inside the tab strip: the strip clips its own children,
@@ -3462,7 +3706,7 @@ impl Render for Workspace {
                     .flex()
                     .flex_1()
                     .h_full()
-                    .child(empty_state(cx, t, "alert", "No UI for this tool", reason))
+                    .child(empty_state(cx, t, "alert", "No UI for this tool", *reason))
                     .into_any_element(),
                 None => div()
                     .flex()
@@ -3472,8 +3716,8 @@ impl Render for Workspace {
                         cx,
                         t,
                         "file",
-                        "Nothing open",
-                        "Pick a request or a tool on the left.",
+                        i18n::text(cx, "nothing-open"),
+                        i18n::text(cx, "nothing-open-hint"),
                     ))
                     .into_any_element(),
             };
@@ -3534,6 +3778,7 @@ impl Render for Workspace {
             // element, so an action raised inside it bubbles up to here. Movement
             // and Enter are scoped to the palette's own key context and so only
             // exist while it is open; the chord that opens it is not.
+            .track_focus(&self.root_focus)
             .on_action(cx.listener(|this, _: &rp_ui::palette::Toggle, window, cx| {
                 this.toggle_palette(window, cx)
             }))
@@ -3670,6 +3915,14 @@ enum RequestRow {
         method: SharedString,
         active: bool,
     },
+    /// The folder of a collection the following requests are in. Empty for the
+    /// collection's own, which follow its folders.
+    Folder(SharedString),
+    /// "New request", at the end of a file that can take one.
+    New {
+        path: std::path::PathBuf,
+        label: SharedString,
+    },
     /// Why a file failed to parse. Drawn under its header whether or not the file is
     /// collapsed: a file that did not load is exactly when you need to be told.
     Error(SharedString),
@@ -3677,6 +3930,37 @@ enum RequestRow {
 
 fn request_row(t: theme::Theme, ws: &WeakEntity<Workspace>, row: &RequestRow) -> gpui::AnyElement {
     match row {
+        RequestRow::Folder(name) if name.is_empty() => div().h(space::S2).into_any_element(),
+        RequestRow::Folder(name) => div()
+            .flex()
+            .items_center()
+            .gap(space::S2)
+            .h(control::SM)
+            .px(space::S4)
+            .text_size(text::TINY)
+            .text_color(t.text_meta())
+            .child(icon_tinted("folder", text::TINY, t.text_meta()))
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .into_any_element(),
+        RequestRow::New { path, label } => {
+            let target = path.clone();
+            let ws = ws.clone();
+            sidebar_row(t, false)
+                .id(SharedString::from(format!("new-{}", path.display())))
+                .cursor_pointer()
+                .text_size(text::SMALL)
+                .text_color(t.text_muted())
+                .child(icon_tinted("plus", text::SMALL, t.text_muted()))
+                .child(label.clone())
+                .on_click(move |_, _, cx: &mut App| {
+                    ws.update(cx, |this, cx| {
+                        this.new_request(&target, cx);
+                        cx.defer(save_session);
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        }
         RequestRow::Error(why) => div()
             .px(space::S3)
             .pb(space::S1)
@@ -3700,7 +3984,18 @@ fn request_row(t: theme::Theme, ws: &WeakEntity<Workspace>, row: &RequestRow) ->
                     let full = name.clone();
                     move |_, cx| cx.new(|_| Tip(full.clone())).into()
                 })
-                .child(method_badge(t, method))
+                .child(if *active {
+                    // A tinted badge disappears on the accent it is tinted with.
+                    div()
+                        .flex_none()
+                        .w(size::METHOD)
+                        .text_center()
+                        .text_size(text::TINY)
+                        .child(method.clone())
+                        .into_any_element()
+                } else {
+                    method_badge(t, method).into_any_element()
+                })
                 // No `text_color` here: the row owns the ink, because on a selected
                 // row the ground is the accent and accent-on-accent is an invisible
                 // label.
@@ -3746,7 +4041,7 @@ fn request_row(t: theme::Theme, ws: &WeakEntity<Workspace>, row: &RequestRow) ->
                     if collapsed {
                         "chevron_right"
                     } else {
-                        "chevron_left"
+                        "chevron_down"
                     },
                     text::SMALL,
                     t.text_muted(),
@@ -3867,10 +4162,16 @@ fn main() {
     // Before anything that can fail. A release build has no stderr, so a panic
     // during startup would otherwise leave nothing at all behind.
     log::install_panic_hook();
+    // Absolute, because the path is stored with the session and the next start may
+    // be from somewhere else.
+    let mut files: Vec<_> = std::env::args_os()
+        .skip(1)
+        .filter_map(|arg| std::path::absolute(arg).ok())
+        .collect();
     // Icons are compiled in; without an asset source `svg()` renders nothing.
     Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(rp_ui::Assets)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             i18n::install(cx);
             let resolved = resolve_fonts(cx);
             cx.set_global(resolved);
@@ -3878,13 +4179,10 @@ fn main() {
             rp_ui::bind_keys(cx, PALETTE);
             // The label on the row and the binding come from the same `Chord`, so
             // a Mac shows ⌘1 and gets ⌘1 — see `rp_ui::shortcut`.
-            cx.bind_keys((0..tools::MAX_SHORTCUTS).map(|i| {
-                gpui::KeyBinding::new(
-                    &rp_ui::Chord::primary(shortcut_digit(i)).keystroke(),
-                    OpenFavorite(i),
-                    None,
-                )
-            }));
+            let favorites: Vec<_> = (0..tools::MAX_SHORTCUTS)
+                .map(|i| rp_ui::Chord::primary(shortcut_digit(i)).bind(OpenFavorite(i), cx))
+                .collect();
+            cx.bind_keys(favorites);
             // Tabs can be pulled out into their own windows; the app lives until
             // the last one is gone.
             cx.on_window_closed(|cx, _id| {
@@ -3949,10 +4247,11 @@ fn main() {
             }
 
             if session.is_empty() {
-                open_workspace(None, cx);
+                open_workspace(None, files, cx);
             } else {
+                // Into the first window, beside whatever it had open.
                 for window in session {
-                    open_workspace(Some(window), cx);
+                    open_workspace(Some(window), std::mem::take(&mut files), cx);
                 }
             }
             cx.activate(true);

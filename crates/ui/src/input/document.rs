@@ -14,14 +14,15 @@
 //! unwrapped. Add it when someone actually asks.
 use std::ops::Range;
 
+use super::syntax::{Syntax, runs};
 use crate::theme;
 use crate::tokens::{radius, space, text};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ScrollWheelEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection, Window, actions,
-    div, fill, point, prelude::*, px, relative, size,
+    ScrollEvent, ShapedLine, SharedString, Style, UTF16Selection, Window, actions, div, fill,
+    point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -240,6 +241,8 @@ pub struct Editor {
     focus_handle: FocusHandle,
     buf: Buffer,
     placeholder: SharedString,
+    syntax: Syntax,
+    line_numbers: bool,
     is_selecting: bool,
     scroll: Point<Pixels>,
     scroll_to_cursor: bool,
@@ -264,6 +267,8 @@ impl Editor {
                 desired_column: None,
             },
             placeholder: placeholder.into(),
+            syntax: Syntax::None,
+            line_numbers: false,
             is_selecting: false,
             scroll: Point::default(),
             scroll_to_cursor: false,
@@ -279,6 +284,19 @@ impl Editor {
     pub fn read_only(mut self) -> Self {
         self.buf.read_only = true;
         self
+    }
+
+    /// Number the lines in a gutter left of the text.
+    pub fn line_numbers(mut self) -> Self {
+        self.line_numbers = true;
+        self
+    }
+
+    pub fn set_syntax(&mut self, syntax: Syntax, cx: &mut Context<Self>) {
+        if self.syntax != syntax {
+            self.syntax = syntax;
+            cx.notify();
+        }
     }
 
     pub fn text(&self) -> &str {
@@ -482,12 +500,7 @@ impl Editor {
         }
     }
 
-    fn on_scroll_wheel(
-        &mut self,
-        event: &ScrollWheelEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(self.line_height.max(px(1.)));
         self.scroll.x = (self.scroll.x - delta.x).max(px(0.));
         self.scroll.y = (self.scroll.y - delta.y).max(px(0.));
@@ -677,6 +690,10 @@ struct EditorElement {
 }
 
 struct PrepaintState {
+    /// Where the text goes: the element's bounds less the gutter.
+    text_bounds: Bounds<Pixels>,
+    /// Shaped numbers of the visible lines; empty without a gutter.
+    numbers: Vec<ShapedLine>,
     /// Shaped visible lines, paired with the absolute line index of the first.
     lines: Vec<ShapedLine>,
     first_line: usize,
@@ -685,13 +702,6 @@ struct PrepaintState {
     selections: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
     page_lines: usize,
-}
-
-impl IntoElement for EditorElement {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for EditorElement {
@@ -736,6 +746,7 @@ impl Element for EditorElement {
         let t = theme::theme(cx);
         let editor = self.editor.read(cx);
         let read_only = editor.buf.read_only;
+        let (syntax, line_numbers) = (editor.syntax, editor.line_numbers);
         let selected = editor.buf.selected_range.clone();
         let cursor_offset = editor.buf.cursor();
         let mut scroll = editor.scroll;
@@ -762,22 +773,31 @@ impl Element for EditorElement {
         }
 
         let shape = |window: &mut Window, text: &SharedString| {
-            let runs = if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![TextRun {
-                    len: text.len(),
-                    font: font.clone(),
-                    color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }]
-            };
+            let syntax = if is_placeholder { Syntax::None } else { syntax };
+            let runs = runs(text, syntax, &font, color, t);
             window
                 .text_system()
                 .shape_line(text.clone(), font_size, &runs, None)
         };
+
+        let number = |window: &mut Window, n: usize| {
+            let text = SharedString::from(n.to_string());
+            let ink = t.text_disabled().into();
+            let runs = runs(&text, Syntax::None, &font, ink, t);
+            window
+                .text_system()
+                .shape_line(text, font_size, &runs, None)
+        };
+        // As wide as the last number, so the text does not shift while scrolling.
+        let gutter = if line_numbers && !is_placeholder {
+            number(window, line_ranges.len()).width + space::S4
+        } else {
+            px(0.)
+        };
+        let bounds = Bounds::new(
+            point(bounds.left() + gutter, bounds.top()),
+            size((bounds.size.width - gutter).max(px(0.)), bounds.size.height),
+        );
 
         let content_height = line_height * line_ranges.len() as f32;
         let max_scroll_y = (content_height - bounds.size.height).max(px(0.));
@@ -807,12 +827,16 @@ impl Element for EditorElement {
         let last_line = (first_line + visible_count).min(line_ranges.len());
 
         let mut lines = Vec::with_capacity(last_line - first_line);
+        let mut numbers = Vec::new();
         let mut widest = px(0.);
         for range in &line_ranges[first_line..last_line] {
             let line_text: SharedString = text[range.clone()].to_string().into();
             let shaped = shape(window, &line_text);
             widest = widest.max(shaped.width);
             lines.push(shaped);
+        }
+        if gutter > px(0.) {
+            numbers.extend((first_line..last_line).map(|i| number(window, i + 1)));
         }
         scroll.x = scroll
             .x
@@ -880,6 +904,8 @@ impl Element for EditorElement {
         }
 
         PrepaintState {
+            text_bounds: bounds,
+            numbers,
             lines,
             first_line,
             line_height,
@@ -900,6 +926,8 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let element = bounds;
+        let bounds = prepaint.text_bounds;
         let focus_handle = self.editor.read(cx).focus_handle.clone();
         window.handle_input(
             &focus_handle,
@@ -913,15 +941,40 @@ impl Element for EditorElement {
         let lines = std::mem::take(&mut prepaint.lines);
         let focused = focus_handle.is_focused(window);
 
+        window.with_content_mask(Some(ContentMask { bounds: element }), |window| {
+            for (i, line) in prepaint.numbers.iter().enumerate() {
+                let origin = point(
+                    bounds.left() - space::S4 - line.width,
+                    bounds.top() + line_height * (first_line + i) as f32 - scroll.y,
+                );
+                line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
+                    .ok();
+            }
+        });
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            let origin = |i: usize| {
+                point(
+                    bounds.left() - scroll.x,
+                    bounds.top() + line_height * (first_line + i) as f32 - scroll.y,
+                )
+            };
+            // Grounds first, or a selected variable would not look selected.
+            for (i, line) in lines.iter().enumerate() {
+                line.paint_background(
+                    origin(i),
+                    line_height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .ok();
+            }
             for quad in prepaint.selections.drain(..) {
                 window.paint_quad(quad);
             }
             for (i, line) in lines.iter().enumerate() {
-                let origin = point(
-                    bounds.left() - scroll.x,
-                    bounds.top() + line_height * (first_line + i) as f32 - scroll.y,
-                );
+                let origin = origin(i);
                 line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
                     .ok();
             }
@@ -997,7 +1050,7 @@ impl Render for Editor {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll))
             .size_full()
             // `textarea.input { min-height: 90px }`. No token for it — see report.
             .min_h(px(90.))

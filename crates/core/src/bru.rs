@@ -979,6 +979,37 @@ pub fn parse_environment(src: &str) -> Result<Environment> {
 // collection loading
 // ---------------------------------------------------------------------------
 
+/// The auth a request with `auth: inherit` ends up with.
+///
+/// Bruno looks upward: the nearest `folder.bru` that states a mode wins, then the
+/// collection's own `collection.bru`. A folder that itself says `inherit` passes
+/// the question on.
+pub fn inherited_auth(root: &Path, request: &Path) -> Auth {
+    let mut dir = request.parent();
+    while let Some(d) = dir.filter(|d| d.starts_with(root)) {
+        let file = d.join(if d == root {
+            "collection.bru"
+        } else {
+            "folder.bru"
+        });
+        match fs::read_to_string(file).map(|s| settings_auth(&s)) {
+            Ok(Some(Auth::Inherit)) | Ok(None) | Err(_) => dir = d.parent(),
+            Ok(Some(auth)) => return auth,
+        }
+    }
+    Auth::None
+}
+
+/// The auth a `folder.bru` / `collection.bru` declares, if it declares one.
+///
+/// These files name the mode in an `auth { mode: … }` block instead of in a verb
+/// block, so a verb block carrying it is appended and the one parser reads both.
+fn settings_auth(src: &str) -> Option<Auth> {
+    let mode = parse(src).ok()?.extra.get("auth.mode")?.clone();
+    let as_request = format!("{src}\n\nget {{\n  url: x\n  auth: {mode}\n}}\n");
+    Some(parse(&as_request).ok()?.auth)
+}
+
 pub fn load_collection(root: &Path) -> Result<Collection> {
     let name = fs::read_to_string(root.join("bruno.json"))
         .ok()
@@ -1075,6 +1106,24 @@ fn load_dir(dir: &Path, is_root: bool) -> Result<Vec<Item>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_auth_takes_the_nearest_folder_that_states_one() {
+        let root = std::env::temp_dir().join(format!("rp-inherit-{}", std::process::id()));
+        let deep = root.join("a/b");
+        fs::create_dir_all(&deep).unwrap();
+        let bearer =
+            |t: &str| format!("auth {{\n  mode: bearer\n}}\n\nauth:bearer {{\n  token: {t}\n}}\n");
+        fs::write(root.join("collection.bru"), bearer("root")).unwrap();
+        fs::write(deep.join("folder.bru"), "auth {\n  mode: inherit\n}\n").unwrap();
+        let token = |t: &str| Auth::Bearer { token: t.into() };
+        assert_eq!(inherited_auth(&root, &deep.join("r.bru")), token("root"));
+        fs::write(root.join("a/folder.bru"), bearer("folder")).unwrap();
+        assert_eq!(inherited_auth(&root, &deep.join("r.bru")), token("folder"));
+        assert_eq!(inherited_auth(&root, &root.join("r.bru")), token("root"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(inherited_auth(&root, &root.join("r.bru")), Auth::None);
+    }
 
     const PING: &str = include_str!("../tests/fixtures/ping.bru");
     const BASIC_AUTH: &str = include_str!("../tests/fixtures/basic_auth.bru");

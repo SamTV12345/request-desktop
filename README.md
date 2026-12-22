@@ -6,7 +6,9 @@ A desktop tool that does three jobs from one window:
   collections. Several files at once, with a search across all of them, a file
   watcher that picks up outside edits, environments from
   `http-client.env.json` / `http-client.private.env.json`, and response handlers
-  that carry a captured token into the next request.
+  that carry a captured token into the next request. Body, headers, auth and
+  parameters each have their tab, new requests can be added, and saving rewrites
+  only the request you changed.
 - **Tools** — the it-tools set, ported: encoders, hashes, converters, generators,
   cheat sheets. 142 of them, the last 56 from pull requests upstream never
   merged — a cURL importer, fake test data, HAR sanitising, the IPv6/CIDR block
@@ -15,7 +17,7 @@ A desktop tool that does three jobs from one window:
   book its own hours and they appear live in the window. See
   [README-mcp.md](README-mcp.md).
 
-Written in Rust against [gpui](https://www.gpui.rs/), Zed's UI framework, so it
+Written in Rust against [gpui](https://gpui.rs/), Zed's UI framework, so it
 starts fast and stays small.
 
 ## Building

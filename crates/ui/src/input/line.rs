@@ -7,6 +7,7 @@
 //! dropped. Keep the diff against upstream small so it stays easy to re-sync.
 use std::ops::Range;
 
+use super::syntax::{Syntax, runs};
 use crate::theme;
 use crate::tokens::{control, radius, space, text};
 use gpui::{
@@ -75,6 +76,7 @@ pub struct TextInput {
     placeholder: SharedString,
     /// Optional leading icon, drawn inside the frame before the text.
     icon: Option<&'static str>,
+    syntax: Syntax,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -90,6 +92,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             icon: None,
+            syntax: Syntax::None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -107,6 +110,12 @@ impl TextInput {
     #[allow(dead_code)]
     pub fn with_icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
+        self
+    }
+
+    /// Mark `{{variables}}` in the text, as the request editors do.
+    pub fn highlight_vars(mut self) -> Self {
+        self.syntax = Syntax::Vars;
         self
     }
 
@@ -476,14 +485,6 @@ struct PrepaintState {
     selection: Option<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -562,8 +563,10 @@ impl Element for TextElement {
             .into_iter()
             .filter(|run| run.len > 0)
             .collect()
-        } else {
+        } else if input.content.is_empty() {
             vec![run]
+        } else {
+            runs(&display_text, input.syntax, &run.font, run.color, t)
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -624,10 +627,20 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        // The ground behind a variable goes under the selection, not over it.
+        let line = prepaint.line.take().unwrap();
+        line.paint_background(
+            bounds.origin,
+            window.line_height(),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        )
+        .ok();
         if let Some(selection) = prepaint.selection.take() {
             window.paint_quad(selection)
         }
-        let line = prepaint.line.take().unwrap();
         line.paint(
             bounds.origin,
             window.line_height(),

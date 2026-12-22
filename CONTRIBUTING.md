@@ -36,7 +36,7 @@ drive the app's real loader instead of a copy of it; everything else in
 # All from the repo root.
 cargo fmt --all --check                             # formatting
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                              # 656 tests
+cargo test --workspace                              # 914 tests
 cargo build -p request-pilot                        # gpui app compiles + links
 cargo deny check                                    # advisories, bans, licenses
 ```
@@ -47,6 +47,16 @@ All three of the first gates are green. CI's `test` job is narrower than
 `cargo fmt --all` (without `--check`) fixes formatting in place. Config is in
 `rustfmt.toml` — stock rustfmt at `max_width = 100`, which is already what the
 codebase is written to.
+
+### gpui
+
+gpui comes from crates.io, released from its own repository,
+[zed-industries/gpui](https://github.com/zed-industries/gpui). `gpui` and
+`gpui_platform` are versioned together and set once, in the root `Cargo.toml`.
+Before raising them, read the
+[migration guide](https://gpui.rs/docs/reference/migrations/). gpui follows the
+latest stable Rust: 0.3 does not build with 1.97, so run `rustup update stable`
+if a build stops inside `gpui-macros`.
 
 ### Windows: "Failed to find fxc.exe"
 
@@ -158,15 +168,15 @@ off the PR path — cargo-fuzz needs nightly and a full rebuild of every target.
 ### Every gate is green
 
 `fmt`, `clippy` (`-D warnings`, whole workspace, all targets) and
-`cargo test --workspace` (**656 tests**) all pass. There is no allow-list
+`cargo test --workspace` (**914 tests**) all pass. There is no allow-list
 hiding a lint and no failing assertion being tolerated, so any red you see is
 something you changed.
 
 ### What CI does not cover (deliberate tradeoff)
 
 The `test` matrix runs **only `rp-core` and `rp-devtools`** on all three
-platforms — 336 of the workspace's 656 tests. The 320 it skips are
-`request-pilot` (169), `rp-mcp` (74), `rp-ui` (45) and `rp-store` (32). The
+platforms — 499 of the workspace's 914 tests. The 415 it skips are
+`request-pilot` (239), `rp-mcp` (75), `rp-ui` (61) and `rp-store` (40). The
 release workflow does run `cargo test --workspace`, so a break in one of those
 four blocks a tag but not a merge.
 
@@ -183,10 +193,10 @@ linker, so `build-app` is what catches a missing gpui system library.
 
 **The gap this leaves:** a Windows- or macOS-only compile or link break in
 `request-pilot` will not be caught by CI, and neither will a failure in any of
-the 320 tests outside `rp-core`/`rp-devtools`. Both surface in
+the 415 tests outside `rp-core`/`rp-devtools`. Both surface in
 `.github/workflows/release.yml`, which runs the whole suite, or on a developer's
 machine. The app crate is no longer the "no tests of its own" shell this section
-once described — it has 169 — so widening the matrix, or moving the logic into a
+once described — it has 239 — so widening the matrix, or moving the logic into a
 crate the matrix already covers, is a real decision and not a formality.
 
 ### Linux system packages
@@ -195,12 +205,12 @@ The gpui jobs (`clippy`, `build-app`) install:
 
 ```bash
 sudo apt-get install -y pkg-config libssl-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev
+  libfontconfig-dev libwayland-dev libxkbcommon-dev \
+  libxkbcommon-x11-dev libxcb1-dev
 ```
 
-gpui 0.2 loads Wayland and Vulkan dynamically (`dlopen`/`ash`), so no
-`libwayland-dev` or Vulkan SDK is needed to build — only to *run*. `xkbcommon`
-and `x11rb` link normally and do need their dev packages.
+That is the list gpui's own documentation gives. Running the app also needs a
+Vulkan or OpenGL driver; building it does not.
 
 `libssl-dev` is required by `rp-core`, not gpui: `reqwest`'s default TLS backend
 is `native-tls`, which links OpenSSL on Linux. Windows (schannel) and macOS

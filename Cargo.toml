@@ -23,6 +23,12 @@ edition = "2024"
 
 [workspace.dependencies]
 anyhow = "1"
+# From github.com/zed-industries/gpui, gpui's own repository since 0.3. The two
+# are released together and must be bumped together.
+gpui = "0.3.0"
+# The backends are opt-in: without `wayland`/`x11` a Linux build has no display
+# server to open a window on, and without `font-kit` macOS draws no text.
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 serde = { version = "1", features = ["derive"] }
 # `preserve_order` is enabled deliberately and workspace-wide: gpui turns it on
 # anyway, and cargo features are additive, so without it here a crate's tests
