@@ -502,8 +502,19 @@ impl Editor {
 
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(self.line_height.max(px(1.)));
+        let before = self.scroll;
         self.scroll.x = (self.scroll.x - delta.x).max(px(0.));
         self.scroll.y = (self.scroll.y - delta.y).max(px(0.));
+        // Keep the wheel only while there is something left to scroll here. An
+        // editor inside a scrolling form that swallowed every notch would trap the
+        // pointer, and one that swallowed none would move both at once.
+        let content = self.line_height * line_count(&self.buf.content) as f32;
+        let room = self
+            .last_bounds
+            .map_or(px(0.), |b| (content - b.size.height).max(px(0.)));
+        if self.scroll.y.min(room) != before.y.min(room) || delta.x.abs() > delta.y.abs() {
+            cx.stop_propagation();
+        }
         // The element clamps against content size on the next prepaint.
         let _ = window;
         cx.notify();

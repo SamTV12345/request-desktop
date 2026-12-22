@@ -10,7 +10,7 @@ pub(crate) fn html_entities(args: &Args) -> Result<String> {
     let escaped = html_escape::encode_quoted_attribute(arg(args, t, "escape_input")).into_owned();
     let unescaped = html_escape::decode_html_entities(arg(args, t, "unescape_input")).into_owned();
     Ok(format!(
-        "{}\n{}\n",
+        "{}\n\n{}\n",
         section("Escaped", Ok(escaped)),
         section("Unescaped", Ok(unescaped)),
     ))

@@ -6,6 +6,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+serde_json.workspace = true
 rp-devtools-common = { path = "common" }
 rp-devtools-crypto = { path = "crypto" }
 rp-devtools-data = { path = "data" }

@@ -104,7 +104,7 @@ impl Pane {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
             search,
-            status: "Click an emoji to copy it.".into(),
+            status: i18n::text(cx, "click-emoji").into(),
             copied: false,
             grid_width: px(0.),
         }
@@ -239,9 +239,9 @@ impl Render for Pane {
         let rows = hits.len().div_ceil(columns);
 
         let count: SharedString = if hits.is_empty() {
-            "No emoji matches that search.".into()
+            i18n::text(cx, "no-emoji-matches").into()
         } else {
-            format!("{} emoji", hits.len()).into()
+            format!("{} Emoji", hits.len()).into()
         };
 
         let pane = cx.weak_entity();
@@ -278,13 +278,18 @@ impl Render for Pane {
             canvas(
                 move |bounds, _, cx| {
                     let width = bounds.size.width;
-                    pane.update(cx, |this, cx| {
-                        if columns_for(width) != columns_for(this.grid_width) {
-                            this.grid_width = width;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+                    // After this frame: a notify during a draw is dropped, and the
+                    // grid stayed at the one column of its first frame for good.
+                    let pane = pane.clone();
+                    cx.defer(move |cx| {
+                        pane.update(cx, |this, cx| {
+                            if columns_for(width) != columns_for(this.grid_width) {
+                                this.grid_width = width;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    });
                 },
                 |_, _, _, _| {},
             )

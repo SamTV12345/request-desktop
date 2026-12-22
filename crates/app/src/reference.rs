@@ -458,7 +458,9 @@ fn block_element(t: theme::Theme, block: &Block, leads: bool) -> gpui::Div {
                 _ => text::H6,
             })
             // Space above a heading, not below: it belongs to what follows it.
-            .when(!leads, |d| d.mt(space::S3))
+            // Padding and not a margin: a list measures its items without their
+            // margins, and the row after the heading was drawn into it.
+            .when(!leads, |d| d.pt(space::S3))
             .child(text.clone()),
         Block::Text(body) => div()
             .text_size(text::BODY)

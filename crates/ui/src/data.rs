@@ -74,7 +74,7 @@ pub fn table_row(t: Theme, id: SharedString) -> Stateful<Div> {
 /// so in a narrow pane the label gives way to the value instead of leaving it a
 /// sliver. The cap is relative, so every row in one container lands on the same
 /// width and the column still aligns; the label itself ellipsizes.
-pub fn label_cell(t: Theme, label: &'static str) -> Div {
+pub fn label_cell(t: Theme, label: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .w(size::LABEL)
@@ -82,7 +82,7 @@ pub fn label_cell(t: Theme, label: &'static str) -> Div {
         .truncate()
         .text_size(text::LABEL)
         .text_color(t.text_label())
-        .child(label)
+        .child(label.into())
 }
 /// `label   value`, two columns on one grid across all five panels: label quiet
 /// and proportional in the label column, value in mono so digits and paths line

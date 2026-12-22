@@ -1048,7 +1048,7 @@ impl Workspace {
             }
         }
         let envs: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
-        palette::hits(&query, &candidates, &envs)
+        palette::hits(&query, &candidates, &envs, cx.global::<i18n::I18n>())
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1621,9 +1621,9 @@ impl Workspace {
                     rp_ui::data::FilterTag::new(
                         "update",
                         if self.updating {
-                            SharedString::from("Updating…")
+                            i18n::text(cx, "updating")
                         } else {
-                            SharedString::from(format!("Update to {}", found.tag))
+                            i18n::text_args(cx, "update-to", &[("version", &found.tag)])
                         },
                     )
                     .on(true)
@@ -2024,14 +2024,26 @@ impl Workspace {
         let count = matches.len();
         let selected = self.tool_tabs.active_key().cloned();
         let t = theme::theme(cx);
-        let groups = tools::grouped(&matches, &self.favorites);
+        let mut groups = tools::grouped(&matches, &self.favorites);
+        // Alphabetical by what is on screen: the registry's order is the English
+        // one, and "Web" before "Umwandeln" is no order at all. Pinned (`None`)
+        // stays in front.
+        groups.sort_by_key(|g| {
+            g.category
+                .map(|cat| i18n::text(cx, &tools::category_key(cat)))
+        });
         // Flattened to plain data, not to elements: `uniform_list`'s closure is
         // `'static` and builds only the dozen rows actually on screen, so what it
         // captures may not borrow `self` and may not be pre-built.
         let mut rows = Vec::new();
         for group in &groups {
             rows.push(ToolRow::Head {
-                label: group.label,
+                label: match group.category {
+                    Some(cat) => i18n::text(cx, &tools::category_key(cat)),
+                    None => i18n::text(cx, "pinned"),
+                }
+                .to_uppercase()
+                .into(),
                 pinned: group.pinned,
                 count: group.tools.len(),
             });
@@ -2067,8 +2079,13 @@ impl Workspace {
                     .children(tags.into_iter().map(|tag| {
                         let cat = tag.category;
                         let mut el = rp_ui::data::FilterTag::new(
-                            SharedString::from(format!("filter-{}", tag.label)),
-                            tag.label,
+                            SharedString::from(format!("filter-{cat:?}")),
+                            match cat {
+                                Some(cat) => {
+                                    i18n::text(cx, &format!("{}-short", tools::category_key(cat)))
+                                }
+                                None => i18n::text(cx, "all"),
+                            },
                         )
                         .on(tag.on);
                         // `when_some` is an element builder, and this is still props.
@@ -2098,8 +2115,8 @@ impl Workspace {
                             cx,
                             t,
                             "search",
-                            "No tools match",
-                            "Try a shorter search term.",
+                            i18n::text(cx, "no-tools-match"),
+                            i18n::text(cx, "no-tools-match-hint"),
                         )
                         .into_any_element()
                     } else {
@@ -2129,9 +2146,11 @@ impl Workspace {
                         .border_color(t.divider)
                         .text_size(text::SMALL)
                         .text_color(t.text_meta())
-                        .child(icon_tinted("plus", text::TINY, t.text_meta()))
-                        .child(SharedString::from(format!(
-                            "{no_ui} tools here still need a dedicated UI"
+                        .child(icon_tinted("alert", text::TINY, t.text_meta()))
+                        .child(div().flex_1().min_w_0().truncate().child(i18n::text_args(
+                            cx,
+                            "tools-without-ui",
+                            &[("count", &no_ui.to_string())],
                         ))),
                 )
             })
@@ -2184,15 +2203,18 @@ impl Workspace {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Info,
-            &format!("Update to {}?", found.tag),
-            Some(concat!(
-                "The new version is downloaded, put in place of this one, and started. ",
-                "Toolbench closes and reopens by itself — there is nothing else to do.\n\n",
-                "Anything unsaved in an open request is lost, as it would be on any restart."
+            &format!(
+                "{}?",
+                i18n::text_args(cx, "update-to", &[("version", &found.tag)])
+            ),
+            Some(&format!(
+                "{}\n\n{}",
+                i18n::text(cx, "update-explained"),
+                i18n::text(cx, "update-unsaved")
             )),
             &[
-                gpui::PromptButton::ok("Update and restart"),
-                gpui::PromptButton::cancel("Not now"),
+                gpui::PromptButton::ok(i18n::text(cx, "update-now")),
+                gpui::PromptButton::cancel(i18n::text(cx, "update-later")),
             ],
             cx,
         );
@@ -2301,10 +2323,10 @@ impl Workspace {
     ) -> gpui::AnyElement {
         match *row {
             ToolRow::Head {
-                label,
+                ref label,
                 pinned,
                 count,
-            } => group_heading(t, label, pinned, count).into_any_element(),
+            } => group_heading(t, label.clone(), pinned, count).into_any_element(),
             ToolRow::Tool {
                 tool,
                 active,
@@ -2809,7 +2831,7 @@ impl Settings {
         let typed = self.jira_token.read(cx).text().to_string();
         let saved = with_store(cx, |store| cfg.save(store));
         if saved.is_none() {
-            self.jira_status = Some("Could not save — no database.".into());
+            self.jira_status = Some(i18n::text(cx, "jira-no-database").into());
             cx.notify();
             return;
         }
@@ -2821,7 +2843,7 @@ impl Settings {
                 }
                 Err(e) => {
                     note!("could not store the Jira token: {e:#}");
-                    self.jira_status = Some("Could not reach the OS keychain.".into());
+                    self.jira_status = Some(i18n::text(cx, "jira-no-keychain").into());
                     cx.notify();
                     return;
                 }
@@ -2829,7 +2851,7 @@ impl Settings {
         } else {
             self.jira_has_token = cfg.token().ok().flatten().is_some();
         }
-        self.jira_status = Some("Saved.".into());
+        self.jira_status = Some(i18n::text(cx, "jira-saved").into());
         cx.notify();
     }
 
@@ -2840,11 +2862,11 @@ impl Settings {
         match cfg.set_token("") {
             Ok(()) => {
                 self.jira_has_token = false;
-                self.jira_status = Some("Token removed from the keychain.".into());
+                self.jira_status = Some(i18n::text(cx, "jira-token-removed").into());
             }
             Err(e) => {
                 note!("could not remove the Jira token: {e:#}");
-                self.jira_status = Some("Could not reach the OS keychain.".into());
+                self.jira_status = Some(i18n::text(cx, "jira-no-keychain").into());
             }
         }
         cx.notify();
@@ -2858,7 +2880,7 @@ impl Settings {
         let token = match cfg.token() {
             Ok(Some(token)) => token,
             Ok(None) => {
-                self.jira_status = Some("No token stored yet.".into());
+                self.jira_status = Some(i18n::text(cx, "jira-no-token").into());
                 cx.notify();
                 return;
             }
@@ -2868,7 +2890,7 @@ impl Settings {
                 return;
             }
         };
-        self.jira_status = Some("Checking…".into());
+        self.jira_status = Some(i18n::text(cx, "jira-checking").into());
         cx.notify();
         cx.spawn(async move |this, cx| {
             // The same off-thread runtime the update check uses: a blocking
@@ -2881,7 +2903,9 @@ impl Settings {
                 .await;
             this.update(cx, |this, cx| {
                 this.jira_status = Some(match outcome {
-                    Ok(who) => SharedString::from(format!("Connected as {who}.")),
+                    Ok(who) => {
+                        i18n::text_args(cx, "jira-connected", &[("who", &who.to_string())]).into()
+                    }
                     Err(e) => SharedString::from(format!("{e:#}")),
                 });
                 cx.notify();
@@ -2904,17 +2928,14 @@ impl Settings {
             .and_then(|m| m.server.as_ref())
             .map(|h| h.regenerate_token());
         match outcome {
-            Some(Ok(_)) => self.note("New token in force — copy the config again.".into(), cx),
+            Some(Ok(_)) => self.note(i18n::text(cx, "token-renewed").into(), cx),
             // A failed store write leaves the old token in force, which is the
             // safe end of that failure; say so rather than implying it rotated.
             Some(Err(e)) => {
                 note!("could not regenerate the token: {e:#}");
-                self.note(
-                    "Could not regenerate — the old token still works.".into(),
-                    cx,
-                )
+                self.note(i18n::text(cx, "token-not-renewed").into(), cx)
             }
-            None => self.note("Start the server first.".into(), cx),
+            None => self.note(i18n::text(cx, "start-server-first").into(), cx),
         }
     }
 
@@ -2935,7 +2956,7 @@ impl Settings {
 
     fn copy(&mut self, what: SharedString, payload: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(payload));
-        self.copied = Some(SharedString::from(format!("Copied the {what}.")));
+        self.copied = Some(i18n::text_args(cx, "copied-what", &[("what", &what)]).into());
         // The confirmation fades on its own; a label that never clears stops
         // meaning "just now".
         cx.spawn(async move |this, cx| {
@@ -3039,11 +3060,7 @@ impl Settings {
                 div()
                     .text_size(text::SMALL)
                     .text_color(t.text_meta())
-                    .child(
-                        "Lets the tracker book your local worklog as Jira worklogs. \
-                         Nothing is ever read out of a ticket, and no ticket content is \
-                         given to an agent — the issue key is typed by you, in Track.",
-                    ),
+                    .child(i18n::text(cx, "jira-about")),
             )
             // Cloud and Data Center differ in the auth header, the API version and
             // the comment format. Getting this wrong is a 404 or a 401, so it is a
@@ -3111,13 +3128,9 @@ impl Settings {
                     .text_size(text::SMALL)
                     .text_color(t.text_meta())
                     .child(if cloud {
-                        "Create one at id.atlassian.net → Security → API tokens. It is \
-                         stored in the Windows credential manager, not in the database, \
-                         and never shown again."
+                        i18n::text(cx, "jira-token-cloud")
                     } else {
-                        "A Personal Access Token from your Jira profile. It is stored in \
-                         the Windows credential manager, not in the database, and never \
-                         shown again."
+                        i18n::text(cx, "jira-token-server")
                     }),
             )
             .child(
@@ -3276,7 +3289,14 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                         .bg(fill)
                         .text_size(text::TINY)
                         .text_color(ink)
-                        .child(if running { "running" } else { "stopped" }),
+                        .child(i18n::text(
+                            cx,
+                            if running {
+                                "status-running"
+                            } else {
+                                "status-stopped"
+                            },
+                        )),
                 ),
         )
         .child(
@@ -3284,18 +3304,9 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                 .text_size(text::SMALL)
                 .text_color(t.text_meta())
                 .child(match (running, wide) {
-                    (true, false) => {
-                        "Claude can reach the ten time-tracking tools over HTTP. \
-                         This machine only, and the token is required."
-                    }
-                    (true, true) => {
-                        "Reachable from containers and from other machines on this \
-                         network. The token is the only thing in the way."
-                    }
-                    (false, _) => {
-                        "Off. Starting it lets Claude book time over HTTP instead of \
-                         launching the rp-mcp binary."
-                    }
+                    (true, false) => i18n::text(cx, "mcp-on-local"),
+                    (true, true) => i18n::text(cx, "mcp-on-wide"),
+                    (false, _) => i18n::text(cx, "mcp-off"),
                 }),
         )
         // The one setting that takes the machine boundary away, so it says what it
@@ -3330,13 +3341,7 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                             div()
                                 .text_size(text::SMALL)
                                 .text_color(if wide { t.warning() } else { t.text_meta() })
-                                .child(
-                                    "A client in a Docker sandbox has its own network, so \
-                                     127.0.0.1 there is the container and not this machine. \
-                                     This listens on every interface so host.docker.internal \
-                                     reaches it — which also means anything that can route \
-                                     here can try, with only the token in the way.",
-                                ),
+                                .child(i18n::text(cx, "mcp-containers-about")),
                         ),
                 )
                 .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| toggle_mcp_bind(cx))),
@@ -3363,13 +3368,14 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                         .text_color(t.text)
                         .child(url.clone().unwrap_or_else(|| {
                             SharedString::from(format!(
-                                "http://{}:{port}{} (when started)",
+                                "http://{}:{port}{} ({})",
                                 if wide {
                                     "host.docker.internal"
                                 } else {
                                     "127.0.0.1"
                                 },
-                                rp_mcp::http::PATH
+                                rp_mcp::http::PATH,
+                                i18n::text(cx, "when-started")
                             ))
                         })),
                 ),
@@ -3450,7 +3456,11 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                             .render(
                                 t,
                                 cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.copy("config".into(), config.clone(), cx)
+                                    this.copy(
+                                        i18n::text(cx, "copy-config-name").into(),
+                                        config.clone(),
+                                        cx,
+                                    )
                                 }),
                             ),
                     )
@@ -3460,7 +3470,11 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                             .render(
                                 t,
                                 cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.copy("command".into(), command.clone(), cx)
+                                    this.copy(
+                                        i18n::text(cx, "copy-command-name").into(),
+                                        command.clone(),
+                                        cx,
+                                    )
                                 }),
                             ),
                     )
@@ -3470,7 +3484,11 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                             .render(
                                 t,
                                 cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.copy("prompt".into(), MCP_PROMPT.into(), cx)
+                                    this.copy(
+                                        i18n::text(cx, "copy-prompt-name").into(),
+                                        MCP_PROMPT.into(),
+                                        cx,
+                                    )
                                 }),
                             ),
                     )
@@ -3489,12 +3507,7 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                 div()
                     .text_size(text::SMALL)
                     .text_color(t.text_meta())
-                    .child(
-                        "The config block works as-is for Claude Code (.mcp.json) and for \
-                         Claude Desktop (claude_desktop_config.json). The command is the \
-                         Claude Code CLI equivalent. The prompt tells the assistant what the \
-                         tools are for — the server sends that too, but no client reads it.",
-                    ),
+                    .child(i18n::text(cx, "mcp-config-about")),
             )
             // The token is minted per start and deliberately never stored, so a
             // pasted config dies with the process. Saying so here is cheaper than
@@ -3507,11 +3520,7 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                     .text_size(text::SMALL)
                     .text_color(t.text_label())
                     .child(icon_tinted("alert", text::CONTROL, t.text_label()))
-                    .child(
-                        "The token is stored, so the config keeps working after a restart. \
-                         Regenerate it to lock out anything still holding the old one — \
-                         then copy the config again.",
-                    ),
+                    .child(i18n::text(cx, "mcp-token-about")),
             )
         })
         // What the server has seen, newest first.
@@ -3539,12 +3548,7 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
                             div()
                                 .text_size(text::SMALL)
                                 .text_color(t.text_meta())
-                                .child(
-                                    "Nothing has reached the server yet. If a client shows no \
-                                     tools, it never got here — check the address it is using, \
-                                     and remember that a client in a container cannot reach \
-                                     127.0.0.1 on this machine.",
-                                ),
+                                .child(i18n::text(cx, "mcp-no-activity")),
                         )
                     })
                     .child(
@@ -3590,11 +3594,14 @@ fn mcp_card(copied: Option<SharedString>, cx: &mut Context<Settings>) -> impl In
             div().flex().child(
                 Button::new(
                     "mcp-toggle",
-                    if running {
-                        "Stop server"
-                    } else {
-                        "Start server"
-                    },
+                    i18n::text(
+                        cx,
+                        if running {
+                            "stop-server"
+                        } else {
+                            "start-server"
+                        },
+                    ),
                 )
                 .icon(if running { "stop" } else { "play" })
                 .tone(Tone::Primary)
@@ -3668,7 +3675,7 @@ impl Render for Workspace {
                 rp_ui::Palette::new("command-palette", self.palette_list.clone())
                     .rows(rows)
                     .selected(self.palette_selected)
-                    .empty("Nothing matches that")
+                    .empty(i18n::text(cx, "palette-empty"))
                     .render(
                         t,
                         window,
@@ -3706,7 +3713,13 @@ impl Render for Workspace {
                     .flex()
                     .flex_1()
                     .h_full()
-                    .child(empty_state(cx, t, "alert", "No UI for this tool", *reason))
+                    .child(empty_state(
+                        cx,
+                        t,
+                        "alert",
+                        i18n::text(cx, "no-ui-tool"),
+                        *reason,
+                    ))
                     .into_any_element(),
                 None => div()
                     .flex()
@@ -4100,7 +4113,7 @@ fn request_row(t: theme::Theme, ws: &WeakEntity<Workspace>, row: &RequestRow) ->
 /// `&mut self` that built them.
 enum ToolRow {
     Head {
-        label: &'static str,
+        label: SharedString,
         pinned: bool,
         count: usize,
     },
@@ -4115,7 +4128,7 @@ enum ToolRow {
 
 fn group_heading(
     t: theme::Theme,
-    label: &'static str,
+    label: SharedString,
     is_pinned: bool,
     count: usize,
 ) -> impl IntoElement + use<> {
@@ -4131,7 +4144,7 @@ fn group_heading(
         .when(is_pinned, |d| {
             d.child(icon_tinted("star", text::TINY, t.text_meta()))
         })
-        .child(SharedString::from(label.to_uppercase()))
+        .child(label)
         .when(!is_pinned, |d| {
             d.child(div().flex_1().min_w_0().h(px(1.)).bg(t.divider))
                 .child(

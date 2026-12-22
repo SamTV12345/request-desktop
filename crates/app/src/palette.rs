@@ -16,6 +16,7 @@
 //! in what order" is the whole behaviour, and it is testable without a window, a
 //! file on disk or a `Source`.
 use crate::Section;
+use crate::i18n::I18n;
 use rp_ui::palette::{Row, fuzzy};
 use std::path::{Path, PathBuf};
 
@@ -63,11 +64,39 @@ pub struct Candidate<'a> {
     pub url: &'a str,
 }
 
-/// The three sections, with the rail's own labels and glyphs.
-const SECTIONS: [(&str, &str, Section); 3] = [
-    ("Requests", "folder", Section::Requests),
-    ("Tools", "wrench", Section::Tools),
-    ("Time", "clock", Section::Track),
+/// The views, by the translation key of the rail's own label. The English word is
+/// matched too, so "time" still finds what a German window calls "Zeit".
+const SECTIONS: [(&str, &str, &str, &str, Choice); 4] = [
+    (
+        "requests",
+        "Requests",
+        "go-to-section",
+        "folder",
+        Choice::Section(Section::Requests),
+    ),
+    (
+        "tools",
+        "Tools",
+        "go-to-section",
+        "wrench",
+        Choice::Section(Section::Tools),
+    ),
+    (
+        "time",
+        "Time",
+        "go-to-section",
+        "clock",
+        Choice::Section(Section::Track),
+    ),
+    // Last: it is a view you go to, and the same glyph the toolbar button uses so
+    // the two read as one thing.
+    (
+        "variables",
+        "Variables",
+        "variables-hint",
+        "settings",
+        Choice::Vars,
+    ),
 ];
 
 /// How well `query` matches a row whose visible label is `label`, and which parts
@@ -80,6 +109,18 @@ const SECTIONS: [(&str, &str, Section); 3] = [
 fn score(query: &str, label: &str, also: &[&str]) -> Option<(i32, Vec<std::ops::Range<usize>>)> {
     if let Some(m) = fuzzy(label, query) {
         return Some((m.score, m.ranges));
+    }
+    // Several words, each somewhere: "url encoder" is the id and two keywords of a
+    // tool whose name has neither word in that order.
+    let everywhere = || {
+        query.split_whitespace().count() > 1
+            && query.split_whitespace().all(|word| {
+                fuzzy(label, word).is_some_and(|m| m.ranges.len() == 1)
+                    || also.iter().any(|h| h.to_lowercase().contains(word))
+            })
+    };
+    if everywhere() {
+        return Some((0, Vec::new()));
     }
     also.iter()
         .any(|h| fuzzy(h, query).is_some())
@@ -111,7 +152,7 @@ fn rank(query: &str, mut matched: Vec<(i32, usize, Hit)>) -> impl Iterator<Item 
 /// [`Choice::Environment`] carries is the one `selected_env` expects. Names rather
 /// than `rp_core::Environment`, so this stays exercisable from a test with two
 /// string literals.
-pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> {
+pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str], l: &I18n) -> Vec<Hit> {
     let q = query.trim().to_lowercase();
     let mut out = Vec::new();
 
@@ -125,7 +166,7 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> 
             score,
             c.name.len(),
             Hit {
-                row: Row::new("Requests", c.name.to_string())
+                row: Row::new(l.text("requests"), c.name.to_string())
                     .detail(format!("{} · {}", c.method.to_uppercase(), c.file))
                     .icon("send")
                     .highlight(ranges),
@@ -154,7 +195,7 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> 
             score,
             tool.name.len(),
             Hit {
-                row: Row::new("Tools", tool.name)
+                row: Row::new(l.text("tools"), tool.name)
                     .detail(tool.description)
                     .icon("wrench")
                     .highlight(ranges),
@@ -173,8 +214,8 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> 
                 m.score,
                 name.len(),
                 Hit {
-                    row: Row::new("Environments", name.to_string())
-                        .detail("Use this environment")
+                    row: Row::new(l.text("environments"), name.to_string())
+                        .detail(l.text("use-environment"))
                         .icon("settings")
                         .highlight(m.ranges),
                     choice: Choice::Environment(i),
@@ -184,27 +225,17 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> 
     }
     out.extend(rank(&q, matched));
 
-    for (label, glyph, section) in SECTIONS {
-        if let Some(m) = fuzzy(label, &q) {
+    for (key, english, detail, glyph, choice) in SECTIONS {
+        let label = l.text(key);
+        if let Some((_, ranges)) = score(&q, &label, &[english]) {
             out.push(Hit {
-                row: Row::new("Sections", label)
-                    .detail("Go to section")
+                row: Row::new(l.text("sections"), label)
+                    .detail(l.text(detail))
                     .icon(glyph)
-                    .highlight(m.ranges),
-                choice: Choice::Section(section),
+                    .highlight(ranges),
+                choice,
             });
         }
-    }
-    // Last, and in the Sections group: it is a view you go to, and the same glyph
-    // the toolbar button uses so the two read as one thing.
-    if let Some(m) = fuzzy("Variables", &q) {
-        out.push(Hit {
-            row: Row::new("Sections", "Variables")
-                .detail("Environment and captured values")
-                .icon("settings")
-                .highlight(m.ranges),
-            choice: Choice::Vars,
-        });
     }
     out
 }
@@ -212,6 +243,33 @@ pub fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Locale;
+
+    fn hits(query: &str, requests: &[Candidate<'_>], envs: &[&str]) -> Vec<Hit> {
+        super::hits(query, requests, envs, &I18n::new(Locale::EnUs))
+    }
+
+    #[test]
+    fn a_section_answers_to_its_german_and_its_english_name() {
+        let de = I18n::new(Locale::DeDe);
+        for query in ["zeit", "time"] {
+            assert!(
+                super::hits(query, &[], &[], &de)
+                    .iter()
+                    .any(|h| h.choice == Choice::Section(Section::Track)),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_is_found_by_the_words_of_its_id() {
+        assert!(
+            hits("url encoder", &[], &[])
+                .iter()
+                .any(|h| h.choice == Choice::Tool("url-encoder"))
+        );
+    }
 
     fn candidate<'a>(file: &'a str, index: usize, name: &'a str) -> Candidate<'a> {
         Candidate {

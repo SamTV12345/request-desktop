@@ -93,7 +93,7 @@ pub(crate) fn url_encoder(args: &Args) -> Result<String> {
         decode_uri_component(raw)
     };
     Ok(format!(
-        "{}\n{}\n",
+        "{}\n\n{}\n",
         section("Encoded", Ok(encoded)),
         section("Decoded", decoded),
     ))

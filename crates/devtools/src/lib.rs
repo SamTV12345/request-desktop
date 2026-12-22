@@ -17,6 +17,9 @@
 //! `TOOLS` list — nothing here changes.
 pub use rp_devtools_common::*;
 
+mod present;
+pub use present::{ValueRow, is_random, is_slow, output_extension, sample, svg_in, value_rows};
+
 /// The five tool crates under their old module names, because
 /// `crates/app` reaches into a handful of tables directly
 /// (`tools::web::mime_for_extension`, `tools::text::emoji_search`, …).
@@ -51,7 +54,8 @@ pub fn find(id: &str) -> Option<&'static Tool> {
     all().iter().copied().find(|t| t.id == id)
 }
 
-/// Substring match over name and keywords. ponytail: no fuzzy index for ~110
+/// Every word of the query, anywhere in the name, id or keywords — so "url encoder"
+/// finds the tool called "Encode/decode url formatted strings". ponytail: no fuzzy index for ~110
 /// entries — add one when the list outgrows a linear scan, which it will not.
 pub fn search(query: &str) -> Vec<&'static Tool> {
     let q = query.trim().to_lowercase();
@@ -62,9 +66,10 @@ pub fn search(query: &str) -> Vec<&'static Tool> {
         .iter()
         .copied()
         .filter(|t| {
-            t.name.to_lowercase().contains(&q)
-                || t.id.contains(&q)
-                || t.keywords.iter().any(|k| k.contains(q.as_str()))
+            let name = t.name.to_lowercase();
+            q.split_whitespace().all(|w| {
+                name.contains(w) || t.id.contains(w) || t.keywords.iter().any(|k| k.contains(w))
+            })
         })
         .collect()
 }

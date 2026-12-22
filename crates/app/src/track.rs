@@ -16,7 +16,7 @@
 //! the only way both sides can agree on what "today" and "12:36" mean.
 use crate::Persist;
 use crate::filters::{self, Filters};
-use crate::i18n;
+use crate::i18n::{self, I18n};
 use crate::year_strip;
 use crate::{jira, request_pane};
 use gpui::{
@@ -48,6 +48,15 @@ const SEARCH_LIMIT: usize = 100;
 
 /// The one message for "there is no database". Named so the view can recognise
 /// it and explain it calmly instead of shouting a query error at the user.
+/// From this window width on, the week has room for its inspector at the side and a
+/// month chip for the duration and the name both.
+const WIDE: Pixels = px(1500.);
+/// The entry form's own columns; it is two lines, so they are not the table's.
+const DRAFT_RANGE: Pixels = px(132.);
+const DRAFT_ISSUE: Pixels = px(116.);
+/// The kinds are read out of task names, so there is no bound on how many exist.
+const KINDS_MAX_H: Pixels = px(240.);
+
 const NO_STORE: &str = "the database could not be opened — time tracking is unavailable";
 
 /// What that means for the reader. Kept out of [`NO_STORE`] because that string is
@@ -187,73 +196,66 @@ pub(crate) fn week_start(date: Ymd) -> Ymd {
     step_day(date, -(weekday(date) as i64))
 }
 
-const WEEKDAY_NAMES: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
-const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-fn weekday_name(date: Ymd) -> &'static str {
-    WEEKDAY_NAMES[weekday(date) as usize]
+/// The dates people read, in the language of the interface. They take the
+/// translations rather than a `cx`, so what a date looks like is testable.
+fn weekday_name(l: &I18n, date: Ymd) -> String {
+    l.text(&format!("weekday-{}", weekday(date)))
 }
 
-fn month_name(date: Ymd) -> &'static str {
-    MONTH_NAMES[(date.m as usize - 1).min(11)]
+/// `Mon`, `Mo`: the form a column head has room for.
+fn weekday_short(l: &I18n, day: u32) -> String {
+    l.text(&format!("weekday-short-{day}"))
+}
+
+fn month_name(l: &I18n, date: Ymd) -> String {
+    l.text(&format!("month-{}", date.m.clamp(1, 12)))
+}
+
+pub(crate) fn month_short(l: &I18n, month: u32) -> String {
+    l.text(&format!("month-short-{}", month.clamp(1, 12)))
 }
 
 /// `26 July 2026` — the heading form, spelled out.
-fn fmt_long_date(date: Ymd) -> String {
-    format!("{} {} {}", date.d, month_name(date), date.y)
+fn fmt_long_date(l: &I18n, date: Ymd) -> String {
+    l.text_args(
+        "long-date",
+        &[
+            ("day", &date.d.to_string()),
+            ("month", &month_name(l, date)),
+            ("year", &date.y.to_string()),
+        ],
+    )
 }
 
 /// `July 2026`.
-fn fmt_long_month(date: Ymd) -> String {
-    format!("{} {}", month_name(date), date.y)
+fn fmt_long_month(l: &I18n, date: Ymd) -> String {
+    format!("{} {}", month_name(l, date), date.y)
 }
 
 /// `20 – 26 July 2026`, collapsing whatever the two ends share.
-/// `29 Jun – 5 Jul 2026 · week 27`.
+/// `29 June – 5 July 2026 · week 27`.
 ///
 /// The week number is what the design's title carries, and it is the ISO one:
 /// early January belongs to the previous year's last week, and a title reading
 /// "week 1" over dates in December makes the whole screen look wrong.
-fn fmt_week(date: Ymd) -> String {
+fn fmt_week(l: &I18n, date: Ymd) -> String {
     let (a, b) = (week_start(date), step_day(week_start(date), 6));
-    let week = crate::calendar::iso_week(date);
-    if a.m == b.m {
-        format!("{} – {} {} {} · week {week}", a.d, b.d, month_name(b), b.y)
+    let from = if a.m == b.m {
+        l.text_args("range-day", &[("day", &a.d.to_string())])
     } else if a.y == b.y {
-        format!(
-            "{} {} – {} {} {} · week {week}",
-            a.d,
-            month_name(a),
-            b.d,
-            month_name(b),
-            b.y
+        l.text_args(
+            "range-day-month",
+            &[("day", &a.d.to_string()), ("month", &month_name(l, a))],
         )
     } else {
         // A week that crosses a new year, where both dates need their own year.
-        format!("{} – {} · week {week}", fmt_long_date(a), fmt_long_date(b))
-    }
+        fmt_long_date(l, a)
+    };
+    let week = l.text_args(
+        "week-number",
+        &[("week", &crate::calendar::iso_week(date).to_string())],
+    );
+    format!("{from} – {} · {week}", fmt_long_date(l, b))
 }
 
 pub(crate) fn fmt_date(date: Ymd) -> String {
@@ -381,7 +383,7 @@ fn should_reload(seen: Option<i64>, current: Option<i64>) -> bool {
 
 /// The text the copy button hands over — the same shape a user would ask their
 /// agent for. One day when `days` has one element, a range when it has many.
-fn summary_text(title: &str, days: &[DaySummary]) -> String {
+fn summary_text(title: &str, days: &[DaySummary], nothing: &str) -> String {
     let total: i64 = days.iter().map(|d| d.total_seconds).sum();
     let mut per_task: Vec<(String, i64)> = Vec::new();
     for day in days {
@@ -405,7 +407,7 @@ fn summary_text(title: &str, days: &[DaySummary]) -> String {
         out.push_str(&format!("  {:>9}  {task}\n", fmt_hm(*secs)));
     }
     if per_task.is_empty() {
-        out.push_str("  nothing booked\n");
+        out.push_str(&format!("  {nothing}\n"));
     }
     out
 }
@@ -585,6 +587,9 @@ pub struct Track {
     /// tick: the title bar shows the running timer from every screen, so the
     /// elapsed value has to keep moving while this pane is hidden.
     visible: bool,
+    /// Whether the window is too narrow for the design's widest arrangement; see
+    /// [`WIDE`]. Read off the window at the top of every frame.
+    narrow: bool,
     /// Held so dropping the view cancels the poll.
     poll: Option<Task<()>>,
 }
@@ -655,6 +660,7 @@ impl Track {
             jira_busy: false,
             seen: None,
             visible: false,
+            narrow: false,
             poll: None,
         };
         // The tick lives as long as the view, not as long as the section is on
@@ -874,10 +880,11 @@ impl Track {
         self.today = today;
         self.midnights = midnights;
         self.span_start = span_start;
+        let nothing = i18n::text(cx, "nothing-booked");
         let text = match self.scope {
-            Scope::Day => summary_text(&date, std::slice::from_ref(&day)),
-            Scope::Week => summary_text(&fmt_week(self.date), &week),
-            Scope::Month => summary_text(&month, &month_days),
+            Scope::Day => summary_text(&date, std::slice::from_ref(&day), &nothing),
+            Scope::Week => summary_text(&self.title(cx), &week, &nothing),
+            Scope::Month => summary_text(&month, &month_days, &nothing),
         };
         self.week = week;
         self.month = month_days;
@@ -1039,7 +1046,7 @@ impl Track {
         } else {
             let task = self.task.read(cx).text().trim().to_string();
             if task.is_empty() {
-                self.error = Some("type a task name first".into());
+                self.error = Some(i18n::text(cx, "error-task-name").into());
                 cx.notify();
                 return;
             }
@@ -1135,12 +1142,12 @@ impl Track {
         let issue = draft.issue.read(cx).text().trim().to_string();
         let issue_all = draft.issue_all;
         if task.is_empty() {
-            self.error = Some("type a task name first".into());
+            self.error = Some(i18n::text(cx, "error-task-name").into());
             cx.notify();
             return;
         }
         let Some((from, to)) = parse_range(&range) else {
-            self.error = Some(format!("{range:?} is not a time range — use HH:MM–HH:MM").into());
+            self.error = Some(i18n::text_args(cx, "error-time-range", &[("text", &range)]).into());
             cx.notify();
             return;
         };
@@ -1208,7 +1215,7 @@ impl Track {
             }
             Some(_) => {}
             None if text.len() >= "YYYY-MM-DD".len() => {
-                self.error = Some(format!("{text:?} is not a date — use YYYY-MM-DD").into());
+                self.error = Some(i18n::text_args(cx, "error-date", &[("text", &text)]).into());
                 cx.notify();
             }
             None => {}
@@ -1225,16 +1232,17 @@ impl Track {
         let text = if csv {
             csv_text(&days)
         } else {
-            summary_text(&self.title(), &days)
+            summary_text(&self.title(cx), &days, &i18n::text(cx, "nothing-booked"))
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    fn title(&self) -> String {
+    fn title(&self, cx: &App) -> String {
+        let l = cx.global::<I18n>();
         match self.scope {
-            Scope::Day => fmt_long_date(self.date),
-            Scope::Week => fmt_week(self.date),
-            Scope::Month => fmt_long_month(self.date),
+            Scope::Day => fmt_long_date(l, self.date),
+            Scope::Week => fmt_week(l, self.date),
+            Scope::Month => fmt_long_month(l, self.date),
         }
     }
 
@@ -1286,10 +1294,11 @@ impl Track {
                         div()
                             .text_size(text::LABEL)
                             .text_color(t.accent_ramp.s800)
-                            .child(SharedString::from(format!(
-                                "started {}",
-                                self.clock(entry.started_at)
-                            ))),
+                            .child(i18n::text_args(
+                                cx,
+                                "started-at",
+                                &[("time", &self.clock(entry.started_at))],
+                            )),
                     ),
             )
             .child(
@@ -1422,15 +1431,15 @@ impl Track {
             .font_family(FONT_MONO)
             .text_size(text::TINY)
             .text_color(t.text_meta());
-        for name in WEEKDAY_NAMES {
+        for day in 0..7 {
             head = head.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_center()
-                    // One letter: seven columns in a 308-px rail have no room for
-                    // "Mon", and the position carries most of the meaning anyway.
-                    .child(&name[..1]),
+                    // The short form cut to one letter in English, two in German,
+                    // as each language prints its calendars.
+                    .child(i18n::text(cx, &format!("weekday-mini-{day}"))),
             );
         }
 
@@ -1495,7 +1504,10 @@ impl Track {
                             .truncate()
                             .font_family(FONT_HEADING)
                             .text_size(text::H5)
-                            .child(SharedString::from(fmt_long_month(self.date))),
+                            .child(SharedString::from(fmt_long_month(
+                                cx.global::<I18n>(),
+                                self.date,
+                            ))),
                     )
                     .child(mini_step(t, "chevron_left", -1, cx))
                     .child(mini_step(t, "chevron_right", 1, cx)),
@@ -1518,7 +1530,7 @@ impl Track {
                     .child(segment(
                         t,
                         "scope-day".into(),
-                        "Day".into(),
+                        i18n::text(cx, "scope-day").into(),
                         self.scope == Scope::Day,
                         cx.listener(|this, _, _, cx| {
                             let date = this.date;
@@ -1528,7 +1540,7 @@ impl Track {
                     .child(segment(
                         t,
                         "scope-week".into(),
-                        "Week".into(),
+                        i18n::text(cx, "scope-week").into(),
                         self.scope == Scope::Week,
                         cx.listener(|this, _, _, cx| {
                             let date = this.date;
@@ -1538,7 +1550,7 @@ impl Track {
                     .child(segment(
                         t,
                         "scope-month".into(),
-                        "Month".into(),
+                        i18n::text(cx, "scope-month").into(),
                         self.scope == Scope::Month,
                         cx.listener(|this, _, _, cx| {
                             let date = this.date;
@@ -1621,8 +1633,9 @@ impl Track {
             ));
         }
         card(t)
-            .flex_1()
-            .min_h_0()
+            // Its own height, always: the rail scrolls, and a card that shrank
+            // instead drew its rows over each other on a short window.
+            .flex_none()
             .child(filters::section(t, i18n::text(cx, "projects"), projects))
             .child(divider(t))
             // The kinds are read out of task names, so there is no bound on how
@@ -1632,8 +1645,7 @@ impl Track {
                     .id("track-kinds")
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_h_0()
+                    .max_h(KINDS_MAX_H)
                     .overflow_y_scroll()
                     .child(filters::section(t, i18n::text(cx, "kinds"), kinds)),
             )
@@ -1759,9 +1771,9 @@ impl Track {
         // An empty list after a search or a filter is not an empty day, and
         // saying "start a timer" there points at the wrong control.
         let empty_hint = if listing {
-            "Nothing matches — clear the search box, or the filter row in the rail."
+            i18n::text(cx, "track-no-match")
         } else {
-            "Start a timer, or step to another day with ‹ and ›."
+            i18n::text(cx, "track-empty")
         };
         // The `.table` header: the same columns the rows use, so the mono
         // figures below each sit under their name.
@@ -1821,10 +1833,15 @@ impl Track {
                                             .text_color(t.text_meta())
                                             .child(SharedString::from(match self.scope {
                                                 Scope::Day => {
-                                                    weekday_name(self.date).to_uppercase()
+                                                    weekday_name(cx.global::<I18n>(), self.date)
+                                                        .to_uppercase()
                                                 }
-                                                Scope::Week => "WEEK".to_string(),
-                                                Scope::Month => "MONTH".to_string(),
+                                                Scope::Week => {
+                                                    i18n::text(cx, "scope-week").to_uppercase()
+                                                }
+                                                Scope::Month => {
+                                                    i18n::text(cx, "scope-month").to_uppercase()
+                                                }
                                             })),
                                     )
                                     .child(
@@ -1833,7 +1850,7 @@ impl Track {
                                             .font_family(FONT_HEADING)
                                             .text_size(text::H3)
                                             .text_color(t.text)
-                                            .child(SharedString::from(self.title())),
+                                            .child(SharedString::from(self.title(cx))),
                                     ),
                             )
                             .child(
@@ -1901,6 +1918,20 @@ impl Track {
                     // table cannot.
                     .child(if self.scope == Scope::Month {
                         self.year_row(t, cx).into_any_element()
+                    } else if self.scope == Scope::Week
+                        && self.narrow
+                        && self.selected_entry().is_some()
+                    {
+                        // Seven day columns and an inspector do not fit beside each
+                        // other here, so what was clicked is told underneath, in
+                        // the place of the chart — the grid does not move.
+                        div()
+                            .flex()
+                            .flex_basis(relative(CHART_SHARE))
+                            .flex_shrink_1()
+                            .min_w_0()
+                            .child(self.inspector(t, now, true, cx))
+                            .into_any_element()
                     } else {
                         self.chart(t, cx).into_any_element()
                     })
@@ -1965,6 +1996,7 @@ impl Track {
             )
             .child(year_strip::strip(
                 t,
+                std::array::from_fn(|i| month_short(cx.global::<I18n>(), i as u32 + 1)),
                 &self.year,
                 Some(self.date.m as usize - 1),
             ))
@@ -2061,7 +2093,7 @@ impl Track {
         head: Div,
         rows: Vec<TrackRow>,
         now: i64,
-        empty: Option<&'static str>,
+        empty: Option<String>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         card(t)
@@ -2122,7 +2154,7 @@ impl Track {
         now: i64,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        match row {
+        let row = match row {
             TrackRow::History(entry) => self.history_row(t, entry, now, cx).into_any_element(),
             TrackRow::Entry(entry) => self.entry_row(t, entry, now, cx).into_any_element(),
             TrackRow::Draft => self.draft_row(t, cx).into_any_element(),
@@ -2141,7 +2173,16 @@ impl Track {
                 .child(i18n::text(cx, "add-entry-manually"))
                 .on_click(cx.listener(|this, _, _, cx| this.edit(None, cx)))
                 .into_any_element(),
-        }
+        };
+        // A list lays an item out as wide as its content. Without a box that takes
+        // the whole width the columns ended wherever the task name did, and lined
+        // up neither with the header nor with each other.
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(row)
+            .into_any_element()
     }
 
     /// The month as a calendar grid, from the `Time Calendar` design.
@@ -2168,6 +2209,7 @@ impl Track {
         /// rendering fault rather than as an overflow.
         const CHIPS: usize = 4;
 
+        let inset = if self.narrow { space::S2 } else { space::S3 };
         let grid = crate::calendar::month_grid(self.date);
         let month = self.date.m;
         // Day -> its summary, for the days this month actually has.
@@ -2194,7 +2236,7 @@ impl Track {
                     .min_w_0()
                     .min_h_0()
                     .gap(space::S1)
-                    .px(space::S3)
+                    .px(inset)
                     .py(space::S2)
                     .rounded(CELL)
                     .overflow_hidden()
@@ -2214,7 +2256,8 @@ impl Track {
                         div()
                             .flex()
                             .items_baseline()
-                            .gap(space::S2)
+                            .whitespace_nowrap()
+                            .gap(space::S1)
                             .child(
                                 div()
                                     .font_family(FONT_MONO)
@@ -2250,15 +2293,14 @@ impl Track {
 
                 if let Some(summary) = summary {
                     for (task, seconds) in summary.per_task.iter().take(CHIPS) {
-                        cell = cell.child(chip(t, task, *seconds));
+                        cell = cell.child(chip(t, task, *seconds, !self.narrow));
                     }
                     let rest = summary.per_task.len().saturating_sub(CHIPS);
                     if rest > 0 {
                         cell = cell.child(
-                            div()
-                                .text_size(text::TINY)
-                                .text_color(t.text_meta())
-                                .child(SharedString::from(format!("+{rest} more"))),
+                            div().text_size(text::TINY).text_color(t.text_meta()).child(
+                                i18n::text_args(cx, "more-tasks", &[("count", &rest.to_string())]),
+                            ),
                         );
                     }
                 }
@@ -2267,8 +2309,9 @@ impl Track {
             rows.push(
                 div()
                     .flex()
-                    .flex_1()
-                    .min_h(ROW_MIN_H)
+                    .flex_grow_1()
+                    .flex_basis(ROW_MIN_H)
+                    .flex_shrink_0()
                     .gap(GUTTER)
                     .children(cells),
             );
@@ -2280,12 +2323,20 @@ impl Track {
             .flex_none()
             .min_w_0()
             .gap(GUTTER)
-            .px(space::S2)
+            .pt(space::S1)
             .pb(space::S2)
             .text_size(text::LABEL)
             .text_color(t.text_meta());
-        for name in WEEKDAY_NAMES {
-            head = head.child(div().flex_1().min_w_0().truncate().child(name));
+        for day in 0..7 {
+            // The cell's own inset, so a day's name stands over its number.
+            head = head.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(inset)
+                    .truncate()
+                    .child(weekday_short(cx.global::<I18n>(), day)),
+            );
         }
 
         div()
@@ -2401,7 +2452,10 @@ impl Track {
                             .font_family(FONT_HEADING)
                             .text_size(text::H5)
                             .text_color(t.text)
-                            .child(SharedString::from(fmt_long_month(self.date))),
+                            .child(SharedString::from(fmt_long_month(
+                                cx.global::<I18n>(),
+                                self.date,
+                            ))),
                     )
                     .child(
                         div()
@@ -2410,7 +2464,11 @@ impl Track {
                             .truncate()
                             .text_size(text::SMALL)
                             .text_color(t.text_meta())
-                            .child(SharedString::from(format!("{tracked} tracked days"))),
+                            .child(i18n::text_args(
+                                cx,
+                                "tracked-days",
+                                &[("count", &tracked.to_string())],
+                            )),
                     )
                     .child(
                         div()
@@ -2455,9 +2513,7 @@ impl Track {
                             .child(i18n::text(cx, "summary")),
                     )
                     .child(
-                        Button::new("copy-summary", i18n::text(cx, "copy"))
-                            .tone(Tone::Quiet)
-                            .size(Size::Sm)
+                        IconButton::new("copy-summary", "copy")
                             .render(t, cx.listener(|this, _, _, cx| this.copy(false, cx))),
                     )
                     .child(
@@ -2523,7 +2579,14 @@ impl Track {
                     .bg(fill)
                     .text_size(text::TINY)
                     .text_color(ink)
-                    .child(if closed { "day closed" } else { "day open" }),
+                    .child(i18n::text(
+                        cx,
+                        if closed {
+                            "jira-day-closed"
+                        } else {
+                            "jira-day-open"
+                        },
+                    )),
             )
             .child(
                 div()
@@ -2537,10 +2600,16 @@ impl Track {
                         t.text_meta()
                     })
                     .child(SharedString::from(match (unbooked, unmapped) {
-                        (0, 0) => "Everything bookable is in Jira.".to_string(),
-                        (n, 0) => format!("{n} to book."),
-                        (0, m) => format!("{m} without a ticket."),
-                        (n, m) => format!("{n} to book, {m} without a ticket."),
+                        (0, 0) => i18n::text(cx, "jira-all-booked"),
+                        (n, 0) => i18n::text_args(cx, "jira-to-book", &[("count", &n.to_string())]),
+                        (0, m) => {
+                            i18n::text_args(cx, "jira-no-ticket", &[("count", &m.to_string())])
+                        }
+                        (n, m) => i18n::text_args(
+                            cx,
+                            "jira-to-book-no-ticket",
+                            &[("count", &n.to_string()), ("missing", &m.to_string())],
+                        ),
                     })),
             )
             .child(
@@ -2553,11 +2622,14 @@ impl Track {
             .child(
                 Button::new(
                     "jira-push",
-                    if self.jira_busy {
-                        "Booking…"
-                    } else {
-                        "Book to Jira"
-                    },
+                    i18n::text(
+                        cx,
+                        if self.jira_busy {
+                            "jira-booking"
+                        } else {
+                            "jira-book"
+                        },
+                    ),
                 )
                 .size(Size::Sm)
                 .icon("upload")
@@ -2571,7 +2643,14 @@ impl Track {
             .child(
                 Button::new(
                     "jira-close",
-                    if closed { "Reopen day" } else { "Close day" },
+                    i18n::text(
+                        cx,
+                        if closed {
+                            "jira-reopen-day"
+                        } else {
+                            "jira-close-day"
+                        },
+                    ),
                 )
                 .size(Size::Sm)
                 .enabled(!self.jira_busy)
@@ -2581,17 +2660,20 @@ impl Track {
             // only reported what it did would hide the entry that never got billed.
             .when_some(self.jira.as_ref(), |d, report| {
                 let out = &report.out;
-                let head = if report.dry {
-                    format!(
-                        "Would book {}, correct {}, link {}, skip {}.",
-                        out.created, out.updated, out.adopted, out.skipped
-                    )
-                } else {
-                    format!(
-                        "Booked {}, corrected {}, linked {}, skipped {}.",
-                        out.created, out.updated, out.adopted, out.skipped
-                    )
-                };
+                let head = i18n::text_args(
+                    cx,
+                    if report.dry {
+                        "jira-would-book"
+                    } else {
+                        "jira-booked"
+                    },
+                    &[
+                        ("created", &out.created.to_string()),
+                        ("updated", &out.updated.to_string()),
+                        ("adopted", &out.adopted.to_string()),
+                        ("skipped", &out.skipped.to_string()),
+                    ],
+                );
                 d.child(
                     div()
                         .flex()
@@ -2614,11 +2696,11 @@ impl Track {
                         // A run that stopped early says so where the counts are, or
                         // the counts read as the whole day.
                         .when_some(out.failed.clone(), |d, why| {
-                            d.child(
-                                div()
-                                    .text_color(t.danger())
-                                    .child(SharedString::from(format!("Stopped: {why}"))),
-                            )
+                            d.child(div().text_color(t.danger()).child(i18n::text_args(
+                                cx,
+                                "jira-stopped",
+                                &[("why", &why)],
+                            )))
                         }),
                 )
             })
@@ -2634,72 +2716,11 @@ impl Track {
         let span = parse_range(draft.range.read(cx).text())
             .map(|(a, b)| fmt_hm(b - a))
             .unwrap_or_else(|| "—".to_string());
-        div()
+        let actions = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(space::S2)
-            .p(space::S2)
-            .rounded(radius::LG)
-            .bg(t.bg)
-            .border_2()
-            .border_color(t.accent)
-            .child(col(COL_RANGE).child(draft.range.clone()))
-            .child(div().flex_1().min_w_0().child(draft.task.clone()))
-            .child(div().flex_1().min_w_0().child(draft.note.clone()))
-            // Narrow and fixed: an issue key is eight characters, and giving it a
-            // flexible lane would take width from the note, which is the field that
-            // actually carries a sentence.
-            .child(col(COL_ISSUE).child(draft.issue.clone()))
-            // What the key applies to. A pill rather than a checkbox with a label:
-            // it says the answer instead of asking the question, and there is no
-            // room in a table row for the sentence a checkbox would need.
-            .child(
-                div()
-                    .id("draft-issue-scope")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(control::MD)
-                    .px(space::S2)
-                    .rounded(radius::PILL)
-                    .bg(if draft.issue_all {
-                        t.hover()
-                    } else {
-                        t.active()
-                    })
-                    .text_size(text::TINY)
-                    .text_color(t.text_label())
-                    .cursor_pointer()
-                    .child(if draft.issue_all {
-                        "whole task"
-                    } else {
-                        "this entry"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(d) = this.draft.as_mut() {
-                            d.issue_all = !d.issue_all;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(source_picker(
-                t,
-                "draft-source".into(),
-                draft.source,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(d) = this.draft.as_mut() {
-                        d.source = (d.source + 1) % SOURCES.len();
-                    }
-                    cx.notify();
-                }),
-            ))
-            .child(
-                col(COL_TOTAL)
-                    .text_right()
-                    .font_family(FONT_MONO)
-                    .text_color(t.text_muted())
-                    .child(SharedString::from(span)),
-            )
             .child(
                 Button::new("draft-save", i18n::text(cx, "save"))
                     .icon("save")
@@ -2718,7 +2739,91 @@ impl Track {
                     IconButton::new("draft-delete", "trash")
                         .render(t, cx.listener(move |this, _, _, cx| this.delete(id, cx))),
                 )
-            })
+            });
+        // Two lines: what and when with the buttons, then what goes with it. On one
+        // line nine controls left the task and the note a few pixels each, and the
+        // save button stood past the edge of the card.
+        div()
+            .flex()
+            .flex_col()
+            .gap(space::S2)
+            .p(space::S3)
+            .rounded(radius::LG)
+            .bg(t.bg)
+            .border_2()
+            .border_color(t.accent)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::S2)
+                    .child(col(DRAFT_RANGE).child(draft.range.clone()))
+                    .child(div().flex_1().min_w_0().child(draft.task.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(FONT_MONO)
+                            .text_color(t.text_muted())
+                            .child(SharedString::from(span)),
+                    )
+                    .child(actions),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::S2)
+                    .child(div().flex_1().min_w_0().child(draft.note.clone()))
+                    // Narrow and fixed: an issue key is eight characters, and giving
+                    // it a flexible lane would take width from the note, which is
+                    // the field that actually carries a sentence.
+                    .child(col(DRAFT_ISSUE).child(draft.issue.clone()))
+                    // What the key applies to. A pill rather than a checkbox with a
+                    // label: it says the answer instead of asking the question.
+                    .child(
+                        div()
+                            .id("draft-issue-scope")
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(control::MD)
+                            .px(space::S3)
+                            .rounded(radius::PILL)
+                            .bg(if draft.issue_all {
+                                t.hover()
+                            } else {
+                                t.active()
+                            })
+                            .text_size(text::SMALL)
+                            .text_color(t.text_label())
+                            .cursor_pointer()
+                            .child(i18n::text(
+                                cx,
+                                if draft.issue_all {
+                                    "issue-whole-task"
+                                } else {
+                                    "issue-this-entry"
+                                },
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(d) = this.draft.as_mut() {
+                                    d.issue_all = !d.issue_all;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(source_picker(
+                        t,
+                        "draft-source".into(),
+                        draft.source,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(d) = this.draft.as_mut() {
+                                d.source = (d.source + 1) % SOURCES.len();
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            )
             .into_any_element()
     }
 
@@ -2733,7 +2838,11 @@ impl Track {
         let running = entry.is_running();
         let span = match entry.stopped_at {
             Some(end) => format!("{}–{}", self.clock(entry.started_at), self.clock(end)),
-            None => format!("{}–now", self.clock(entry.started_at)),
+            None => format!(
+                "{}–{}",
+                self.clock(entry.started_at),
+                i18n::text(cx, "now-short")
+            ),
         };
         // An entry the agent booked over MCP must be distinguishable from one
         // the user started by hand — that is the point of the integration.
@@ -2795,7 +2904,7 @@ impl Track {
                                         .flex_none()
                                         .text_size(text::TINY)
                                         .text_color(t.accent_ramp.s700)
-                                        .child("· running"),
+                                        .child(format!("· {}", i18n::text(cx, "status-running"))),
                                 )
                             })
                             .child(tag(
@@ -2863,8 +2972,9 @@ impl Track {
 }
 
 impl Render for Track {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::theme(cx);
+        self.narrow = window.viewport_size().width < WIDE;
         div()
             .flex()
             .flex_1()
@@ -2894,7 +3004,7 @@ impl Render for Track {
 /// Duration first and in mono, because a column of chips is scanned for "how long
 /// did that take", and a proportional number in a stack of them does not line up.
 /// The name truncates; the duration never does, or the chip says nothing.
-fn chip(t: Theme, task: &str, seconds: i64) -> Div {
+fn chip(t: Theme, task: &str, seconds: i64, timed: bool) -> Div {
     let (fill, ink) = t.tag_accent_2();
     div()
         .flex()
@@ -2907,12 +3017,16 @@ fn chip(t: Theme, task: &str, seconds: i64) -> Div {
         .text_color(ink)
         .text_size(text::TINY)
         .overflow_hidden()
-        .child(
-            div()
-                .flex_none()
-                .font_family(FONT_MONO)
-                .child(SharedString::from(fmt_hm(seconds))),
-        )
+        // A narrow cell has room for one of the two. The day's total already stands
+        // beside its number, so the name is the one worth keeping.
+        .when(timed, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .font_family(FONT_MONO)
+                    .child(SharedString::from(fmt_hm(seconds))),
+            )
+        })
         .child(
             div()
                 .flex_1()
@@ -3024,6 +3138,27 @@ fn tag(label: SharedString, bg: Rgba, ink: Rgba) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Locale;
+
+    fn en() -> I18n {
+        I18n::new(Locale::EnUs)
+    }
+
+    #[test]
+    fn dates_read_the_way_german_writes_them() {
+        let de = I18n::new(Locale::DeDe);
+        let ymd = |y, m, d| Ymd { y, m, d };
+        assert_eq!(weekday_name(&de, ymd(2026, 7, 26)), "Sonntag");
+        assert_eq!(fmt_long_date(&de, ymd(2026, 3, 1)), "1. März 2026");
+        assert_eq!(
+            fmt_week(&de, ymd(2026, 7, 26)),
+            "20. – 26. Juli 2026 · KW 30"
+        );
+        assert_eq!(
+            fmt_week(&de, ymd(2026, 7, 1)),
+            "29. Juni – 5. Juli 2026 · KW 27"
+        );
+    }
 
     fn ymd(y: i32, m: u32, d: u32) -> Ymd {
         Ymd { y, m, d }
@@ -3150,7 +3285,7 @@ mod tests {
             per_task: vec![("report".into(), 3_600), ("email".into(), 1_800)],
         };
         assert_eq!(
-            summary_text("2026-02-01", std::slice::from_ref(&day)),
+            summary_text("2026-02-01", std::slice::from_ref(&day), "nothing booked"),
             "2026-02-01 — 1h 30m\n     1h 00m  report\n     0h 30m  email\n"
         );
         // A month lists its days and merges the per-task totals.
@@ -3159,13 +3294,13 @@ mod tests {
             total_seconds: 3_600,
             per_task: vec![("email".into(), 3_600)],
         };
-        let month = summary_text("2026-02", &[day, other]);
+        let month = summary_text("2026-02", &[day, other], "nothing booked");
         assert!(month.starts_with("2026-02 — 2h 30m\n"));
         assert!(month.contains("  2026-02-02  1h 00m\n"));
         assert!(month.contains("1h 30m  email"), "{month}");
         // An empty day says so rather than looking broken.
         assert_eq!(
-            summary_text("2026-02-03", &[]),
+            summary_text("2026-02-03", &[], "nothing booked"),
             "2026-02-03 — 0h 00m\n  nothing booked\n"
         );
     }
@@ -3173,9 +3308,9 @@ mod tests {
     #[test]
     fn weekdays_and_weeks_start_on_monday() {
         // 26 July 2026 is a Sunday, which is what the design's header says.
-        assert_eq!(weekday_name(ymd(2026, 7, 26)), "Sunday");
-        assert_eq!(weekday_name(ymd(1970, 1, 1)), "Thursday");
-        assert_eq!(weekday_name(ymd(2000, 1, 1)), "Saturday");
+        assert_eq!(weekday_name(&en(), ymd(2026, 7, 26)), "Sunday");
+        assert_eq!(weekday_name(&en(), ymd(1970, 1, 1)), "Thursday");
+        assert_eq!(weekday_name(&en(), ymd(2000, 1, 1)), "Saturday");
         assert!(is_weekend(ymd(2026, 7, 25)) && is_weekend(ymd(2026, 7, 26)));
         assert!(!is_weekend(ymd(2026, 7, 24)));
         // A Sunday belongs to the week that began the Monday before it.
@@ -3188,26 +3323,29 @@ mod tests {
 
     #[test]
     fn headings_spell_the_date_out() {
-        assert_eq!(fmt_long_date(ymd(2026, 7, 26)), "26 July 2026");
-        assert_eq!(fmt_long_month(ymd(2026, 7, 26)), "July 2026");
+        assert_eq!(fmt_long_date(&en(), ymd(2026, 7, 26)), "26 July 2026");
+        assert_eq!(fmt_long_month(&en(), ymd(2026, 7, 26)), "July 2026");
         // The week number rides along, as the calendar design's title has it.
-        assert_eq!(fmt_week(ymd(2026, 7, 26)), "20 – 26 July 2026 · week 30");
+        assert_eq!(
+            fmt_week(&en(), ymd(2026, 7, 26)),
+            "20 – 26 July 2026 · week 30"
+        );
         // A week that straddles two months, and two years. The second is the case
         // the ISO rule is for: these dates start in 2025 and are week 1 of 2026.
         assert_eq!(
-            fmt_week(ymd(2026, 3, 1)),
+            fmt_week(&en(), ymd(2026, 3, 1)),
             "23 February – 1 March 2026 · week 9"
         );
         assert_eq!(
-            fmt_week(ymd(2026, 1, 1)),
+            fmt_week(&en(), ymd(2026, 1, 1)),
             "29 December 2025 – 4 January 2026 · week 1"
         );
         // Every day of one week gets the same heading, so paging inside a week
         // cannot change the title under the user.
         for offset in 0..7 {
             assert_eq!(
-                fmt_week(step_day(week_start(ymd(2026, 7, 26)), offset)),
-                fmt_week(ymd(2026, 7, 26)),
+                fmt_week(&en(), step_day(week_start(ymd(2026, 7, 26)), offset)),
+                fmt_week(&en(), ymd(2026, 7, 26)),
                 "day +{offset}"
             );
         }
