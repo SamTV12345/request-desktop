@@ -34,6 +34,7 @@ serde = { version = "1", features = ["derive"] }
 # anyway, and cargo features are additive, so without it here a crate's tests
 # and its behaviour inside the app disagree about JSON key order.
 serde_json = { version = "1", features = ["preserve_order"] }
+jiff = "1.1.1"
 
 # A debug build of gpui is not a slow version of the app, it is a different app.
 # Layout (taffy), SVG rasterisation (resvg), font shaping and the rope all run per

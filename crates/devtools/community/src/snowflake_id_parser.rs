@@ -28,8 +28,8 @@ pub(crate) fn snowflake(a: &Args) -> Result<String> {
         .with_context(|| format!("unknown epoch: {name}"))?;
 
     let millis = (id >> 22) as i64 + epoch;
-    let when = chrono::DateTime::from_timestamp_millis(millis)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S%.3f UTC").to_string())
+    let when = utc_from_millis(millis)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S%.3f UTC").to_string())
         .unwrap_or_else(|| "out of range".into());
     Ok(format!(
         "timestamp: {when}\nunix milliseconds: {millis}\n\

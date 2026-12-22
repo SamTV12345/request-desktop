@@ -53,7 +53,7 @@ oder Datentabelle, **L** = größere Sache oder eigene UI.
 
 40 Tools, keine einzige neue Dependency. Alles reine Textfunktionen, alle nötigen
 Crates sind schon da (`ipnet`, `regex`, `serde_json`, `pulldown-cmark`, `hmac`,
-`bcrypt`, `chrono`, `csv`).
+`bcrypt`, `jiff`, `csv`).
 
 ### 1a. Netzwerk — **erledigt** (28.07.2026)
 
@@ -130,7 +130,7 @@ Crates sind schon da (`ipnet`, `regex`, `serde_json`, `pulldown-cmark`, `hmac`,
 
 | PR | Tool | Kosten | Bewertung |
 |:--|:--|:--|:--|
-| #1284 | Timezone Converter | `chrono-tz` (reine Datentabelle) | ja, gute Ergänzung zu `date-time-converter` |
+| #1284 | Timezone Converter | keine, `jiff` ist schon da | ja, gute Ergänzung zu `date-time-converter` |
 | #1295, #1183 | Unicode-Suche / Zeichennamen | `unicode-names2` | ja, „welches Zeichen ist das“ ist eine echte Frage |
 | #904, #632, #1811 | HTML → Markdown | HTML-Parser (`html5ever`/`scraper`) | ja, macht auch #1075 und #961 möglich |
 | #1075 | Text aus HTML extrahieren | derselbe Parser | ja, danach klein |
@@ -216,7 +216,7 @@ chmod, emoji-picker), es ist nur jedes Mal echte GPUI-Arbeit.
 | #873 | `url-parser` | **Fehler behoben**: wiederholte Query-Parameter gingen verloren |
 | #1474 | `url-encoder` | `encodeURIComponent`/`encodeURI`/RFC 3986, `+` für Leerzeichen |
 | #969, #1465 | `ipv4-subnet-calculator` | nutzbare Hosts, Adresstyp, `in-addr.arpa`; **Panik bei `/0` behoben** |
-| #1026, #1283 | `crontab-generator` | AWS-EventBridge-Dialekt, Zeitzone (UTC und feste Offsets) |
+| #1026, #1283 | `crontab-generator` | AWS-EventBridge-Dialekt, Zeitzone (UTC, feste Offsets, Namen wie `Europe/Berlin`) |
 | #964 | `chmod-calculator` | liest `755`, `rwxr-xr-x`, `u=rwx,go=rx`, plus setuid/setgid/sticky |
 | #1232 | `slugify-string` | Trennzeichen wählbar, Kleinschreibung abschaltbar |
 | #1107 | `phone-parser-and-formatter` | Standard-Ländervorwahl, fertige `tel:`/`sms:`/`wa.me`-Links |
@@ -227,7 +227,6 @@ Nicht umgesetzt, mit Grund:
 |:--|:--|
 | #1669 (JWT-Werte-Editor), #1221 (OTP-Secret speichern) | UI-Features, keine Registry-Änderung — gehören in `crates/app`, nicht in ein Tool |
 | #1585 (AES-GCM) | GHASH bräuchte eine neue Dependency; eine Galois-Feld-Multiplikation für einen authentifizierten Modus schreibt man nicht von Hand. CBC bleibt, Begründung im Dateikopf |
-| Zeitzonen-Namen im Cron | ohne `chrono-tz` gibt es kein DST; `Europe/Berlin` wird abgelehnt statt still als UTC gerechnet |
 | #1152 (bcrypt-Fehlerzustände) | betrifft die eigene Pane in `crates/app`, nicht das Tool |
 
 ## 5. Kommt nicht in Frage
@@ -251,9 +250,9 @@ Nicht umgesetzt, mit Grund:
 
 Kategorien 1 und 4 sind abgearbeitet. Was bleibt:
 
-1. **Kategorie 2** — jedes dieser Tools kostet genau eine Dependency. Die drei
-   mit dem besten Verhältnis: `chrono-tz` (Zeitzonen-Konverter, und der
-   Crontab-Generator könnte endlich `Europe/Berlin` rechnen), `x509-parser`
+1. **Kategorie 2** — fast jedes dieser Tools kostet eine Dependency. Die drei
+   mit dem besten Verhältnis: der Zeitzonen-Konverter (`jiff` ist schon da),
+   `x509-parser`
    (Zertifikat-Parser — TLS-Debugging gehört in eine HTTP-App) und ein
    HTML-Parser, der auf einen Schlag HTML→Markdown, Text-Extraktion und den
    HTML-Cleaner ermöglicht.

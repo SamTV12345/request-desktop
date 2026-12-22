@@ -3,34 +3,38 @@
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool};
 use anyhow::{Context, Result};
-use chrono::Datelike;
+use jiff::ToSpan as _;
 
 // it-tools PR #1336.
 
 pub(crate) fn week_numbers(a: &Args) -> Result<String> {
     let raw = s(a, "date", "").trim();
     let date = if raw.is_empty() {
-        chrono::Utc::now().date_naive()
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
     } else {
-        chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        jiff::civil::Date::strptime("%Y-%m-%d", raw)
             .with_context(|| format!("expected a date as YYYY-MM-DD, got {raw:?}"))?
     };
-    let iso = date.iso_week();
-    let monday = date - chrono::Duration::days(date.weekday().num_days_from_monday() as i64);
-    let sunday = monday + chrono::Duration::days(6);
-    // 53-week years are the ones whose 28 December falls in week 53.
-    let weeks_in_year = chrono::NaiveDate::from_ymd_opt(iso.year(), 12, 28)
-        .map(|d| d.iso_week().week())
-        .unwrap_or(52);
+    let iso = date.iso_week_date();
+    // The week can reach past the last date there is.
+    let monday = date
+        .checked_sub(i64::from(date.weekday().to_monday_zero_offset()).days())
+        .context("that week is out of range")?;
+    let sunday = monday
+        .checked_add(6.days())
+        .context("that week is out of range")?;
+    let weeks_in_year = iso.weeks_in_year();
 
     Ok(format!(
         "date: {date} ({})\nISO week: {}-W{:02}\nweek starts: {monday}\nweek ends: {sunday}\n\
          day of year: {} of {}\nquarter: Q{}\nweeks in {}: {weeks_in_year}\n",
-        date.weekday(),
+        date.strftime("%a"),
         iso.year(),
         iso.week(),
-        date.ordinal(),
-        if date.leap_year() { 366 } else { 365 },
+        date.day_of_year(),
+        date.days_in_year(),
         (date.month() - 1) / 3 + 1,
         iso.year(),
     ))

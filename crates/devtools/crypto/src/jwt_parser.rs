@@ -15,7 +15,7 @@ pub(crate) fn jwt_part(part: &str) -> Result<serde_json::Value> {
 
 pub(crate) fn friendly_date(v: &serde_json::Value) -> Option<String> {
     let secs = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))?;
-    chrono::DateTime::from_timestamp(secs, 0).map(|d| d.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+    utc_from_secs(secs).map(|d| d.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
 }
 
 /// it-tools' `ALGORITHM_DESCRIPTIONS`, from RFC 7518 section 3.1.

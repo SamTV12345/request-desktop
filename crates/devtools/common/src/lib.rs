@@ -383,3 +383,28 @@ pub fn num(args: &Args, tool: &Tool, key: &str) -> Result<i64> {
     raw.parse::<i64>()
         .with_context(|| format!("`{key}` must be an integer, got {raw:?}"))
 }
+/// A Unix time as a UTC date and time; `None` outside the years -9999 to 9999.
+///
+/// A civil `DateTime` and not a `jiff::Timestamp`: that one ends a day early, on
+/// 9999-12-30, to leave room for offsets, and the end of 9999 is what "never
+/// expires" usually looks like in a token or a database.
+pub fn utc_from_secs(secs: i64) -> Option<jiff::civil::DateTime> {
+    EPOCH
+        .checked_add(jiff::SignedDuration::from_secs(secs))
+        .ok()
+}
+
+/// [`utc_from_secs`], in milliseconds.
+pub fn utc_from_millis(millis: i64) -> Option<jiff::civil::DateTime> {
+    EPOCH
+        .checked_add(jiff::SignedDuration::from_millis(millis))
+        .ok()
+}
+
+/// The Unix time in milliseconds of a UTC date and time, rounded down.
+pub fn utc_to_millis(utc: jiff::civil::DateTime) -> i64 {
+    // At most 9999 years of milliseconds, which is far inside an `i64`.
+    utc.duration_since(EPOCH).as_nanos().div_euclid(1_000_000) as i64
+}
+
+const EPOCH: jiff::civil::DateTime = jiff::civil::DateTime::constant(1970, 1, 1, 0, 0, 0, 0);

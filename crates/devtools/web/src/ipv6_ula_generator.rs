@@ -24,7 +24,7 @@ pub(crate) fn ipv6_ula_generator(args: &Args) -> Result<String> {
     let mac = parse_mac(arg(args, tool("ipv6-ula-generator"), "mac"))?;
     // RFC 4193 method 1: sha1(timestamp + EUI-64/MAC), keep the low 40 bits.
     use sha1::Digest as _;
-    let seed = format!("{}{}", chrono::Utc::now().timestamp_millis(), mac);
+    let seed = format!("{}{}", jiff::Timestamp::now().as_millisecond(), mac);
     let digest = hex(&sha1::Sha1::digest(seed.as_bytes()));
     let h = &digest[30..];
     let ula = format!("fd{}:{}:{}", &h[0..2], &h[2..6], &h[6..10]);

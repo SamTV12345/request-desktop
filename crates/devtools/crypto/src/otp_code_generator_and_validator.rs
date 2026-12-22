@@ -79,7 +79,7 @@ pub(crate) fn run_otp(a: &Args) -> Result<String> {
         bail!("please set a secret (a base32 string)");
     }
     let now_ms = match s(a, "timestamp_ms", "").trim() {
-        "" => chrono::Utc::now().timestamp_millis(),
+        "" => jiff::Timestamp::now().as_millisecond(),
         v => v
             .parse()
             .context("timestamp must be a number of milliseconds")?,
