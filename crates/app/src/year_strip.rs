@@ -7,7 +7,7 @@
 //!
 //! The arithmetic is [`crate::calendar`]'s — this module only draws it and
 //! collects the totals to feed it.
-use crate::calendar::{MONTHS_SHORT, year_bars};
+use crate::calendar::year_bars;
 use gpui::{
     App, Div, ParentElement, Pixels, SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
@@ -29,7 +29,7 @@ const CAPTION: Pixels = px(10.5);
 /// summaries. `load` takes a `YYYY-MM` key — i.e. `Store::track_summary_month`.
 ///
 /// Index 0 is January and index 11 December, which is the indexing
-/// [`year_bars`] and [`MONTHS_SHORT`] already use; getting that off by one would
+/// [`year_bars`] and the month names already use; getting that off by one would
 /// draw December's work under "Nov" and be believed.
 pub fn year_totals(
     year: i32,
@@ -53,10 +53,10 @@ pub fn year_totals(
 /// nothing to click, nothing to compare — and a quiet month a two-pixel smear
 /// that cannot be told from an empty one. The track is always there; only how
 /// full it is changes.
-pub fn strip(t: Theme, totals: &[i64; 12], current: Option<usize>) -> Div {
+pub fn strip(t: Theme, names: [String; 12], totals: &[i64; 12], current: Option<usize>) -> Div {
     let bars = year_bars(totals);
-    let mut columns = Vec::with_capacity(MONTHS_SHORT.len());
-    for (i, name) in MONTHS_SHORT.iter().enumerate() {
+    let mut columns = Vec::with_capacity(names.len());
+    for (i, name) in names.into_iter().enumerate() {
         let now = current == Some(i);
         let worked = totals[i] > 0;
         let fill = if now { t.accent } else { t.accent_2_ramp.s400 };
@@ -102,7 +102,7 @@ pub fn strip(t: Theme, totals: &[i64; 12], current: Option<usize>) -> Div {
                         .font_family(FONT_MONO)
                         .text_size(CAPTION)
                         .text_color(ink)
-                        .child(SharedString::from(*name)),
+                        .child(SharedString::from(name)),
                 ),
         );
     }

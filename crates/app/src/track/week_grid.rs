@@ -13,12 +13,12 @@
 //! bug once (see `track::today`) and must not come back.
 use super::{
     Entry, Scope, Track, Ymd, fmt_hm, heading, hint, is_weekend, now, step_day, tag, week_start,
-    weekday_name,
+    weekday, weekday_short,
 };
 use crate::calendar::{
     BLOCK_LABEL_LINE, BLOCK_META_LINE, HOUR_HEIGHT, block, block_text, hour_window, lanes,
 };
-use crate::i18n;
+use crate::i18n::{self, I18n};
 use gpui::{
     Context, IntoElement, ParentElement, Pixels, SharedString, Styled, div, prelude::*, px,
     relative,
@@ -78,7 +78,7 @@ impl Track {
                 .find(|d| d.date == super::fmt_date(date))
                 .map(|d| d.total_seconds)
                 .unwrap_or(0);
-            heads.push(self.day_head(t, date, i == 0, total, today));
+            heads.push(self.day_head(t, date, i == 0, total, today, cx));
 
             let mut column = div()
                 .relative()
@@ -185,7 +185,9 @@ impl Track {
                             ),
                     ),
             )
-            .child(self.inspector(t, now, cx))
+            // Without the width for both, the inspector stands under the grid
+            // instead; see `Track::detail`.
+            .when(!self.narrow, |d| d.child(self.inspector(t, now, false, cx)))
     }
 
     /// One day's heading: the day, and what was booked on it.
@@ -196,6 +198,7 @@ impl Track {
         first: bool,
         total: i64,
         today: bool,
+        cx: &gpui::App,
     ) -> impl IntoElement + use<> {
         let ink = if today { t.accent_ramp.s700 } else { t.text };
         // Today wins over the weekend: a Saturday you are looking at is still the day
@@ -219,12 +222,16 @@ impl Track {
                         (false, true) => t.text_meta(),
                         (false, false) => t.text_muted(),
                     })
-                    .child(SharedString::from(day_label(date, first).to_uppercase())),
+                    .child(SharedString::from(
+                        day_label(cx.global::<I18n>(), date, first).to_uppercase(),
+                    )),
             )
             .child(
                 div()
                     .font_family(FONT_MONO)
-                    .text_size(text::SMALL)
+                    .text_size(if self.narrow { text::TINY } else { text::SMALL })
+                    // "4h 45m" is one value; broken over two lines it is two.
+                    .whitespace_nowrap()
                     .text_color(match (today, weekend) {
                         (true, _) => ink,
                         (false, true) => t.text_meta(),
@@ -268,7 +275,11 @@ impl Track {
         let short = lines < 2;
         let range = match entry.stopped_at {
             Some(end) => format!("{}–{}", self.clock(entry.started_at), self.clock(end)),
-            None => format!("{}–now", self.clock(entry.started_at)),
+            None => format!(
+                "{}–{}",
+                self.clock(entry.started_at),
+                i18n::text(cx, "now-short")
+            ),
         };
         let note = entry.note.clone().filter(|_| lines >= 3);
         div()
@@ -284,7 +295,7 @@ impl Track {
             .min_w_0()
             .overflow_hidden()
             .rounded(if short { SHORT_RADIUS } else { radius::MD })
-            .px(space::S3)
+            .px(if self.narrow { space::S2 } else { space::S3 })
             .py(px(pad_y))
             .bg(bg)
             .text_color(ink)
@@ -337,15 +348,32 @@ impl Track {
 
     /// What the grid selected, in full. The two actions are the ones the entry
     /// table already offers, so an entry is edited the same way from either.
-    fn inspector(&self, t: Theme, now: i64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    ///
+    /// `flat` is the shape for under the grid: the whole width, the values side by
+    /// side, and scrolling rather than growing.
+    pub(super) fn inspector(
+        &self,
+        t: Theme,
+        now: i64,
+        flat: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let card = div()
+            .id("inspector")
             .flex()
             .flex_col()
             .flex_none()
-            .w(INSPECTOR_W)
             .gap(space::S3)
             .px(space::S6)
             .py(space::S5)
+            .overflow_y_scroll()
+            .map(|d| {
+                if flat {
+                    d.w_full().h_full().gap(space::S2).py(space::S4)
+                } else {
+                    d.w(INSPECTOR_W)
+                }
+            })
             .rounded(radius::LG)
             .bg(t.surface)
             .child(
@@ -365,9 +393,45 @@ impl Track {
         let (id_bg, id_ink) = t.tag_neutral();
         let end = match entry.stopped_at {
             Some(end) => self.clock(end),
-            None => "running".to_string(),
+            None => i18n::text(cx, "status-running"),
         };
         let clone = entry.clone();
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(space::S2)
+            .child(
+                // A running entry has no end yet, so there is no range for
+                // the form to edit — the timer's Stop is what finishes it.
+                div().when(!flat, |d| d.flex_1()).when(!running, |d| {
+                    d.child(
+                        Button::new("inspect-edit", i18n::text(cx, "edit"))
+                            .tone(Tone::Quiet)
+                            .size(Size::Sm)
+                            // The inline form lives in the day's entry table, so
+                            // editing steps to the day it belongs to first —
+                            // otherwise the form opens where nothing draws it.
+                            .render(
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.go_to(this.day_of(clone.started_at), Scope::Day, cx);
+                                    this.edit(Some(&clone), cx);
+                                }),
+                            ),
+                    )
+                }),
+            )
+            .child(
+                IconButton::new("inspect-delete", "trash")
+                    .render(t, cx.listener(move |this, _, _, cx| this.delete(id, cx))),
+            );
+        // Under the grid the card is short and scrolls, so what can be done with the
+        // entry goes beside its tags instead of below everything.
+        let (beside, below) = if flat {
+            (Some(actions), None)
+        } else {
+            (None, Some(actions))
+        };
         card.child(
             div()
                 .font_family(FONT_HEADING)
@@ -378,6 +442,7 @@ impl Track {
         .child(
             div()
                 .flex()
+                .items_center()
                 .gap(space::S2)
                 .child(tag(
                     SharedString::from(entry.source.clone()),
@@ -386,61 +451,55 @@ impl Track {
                 ))
                 .child(
                     tag(SharedString::from(format!("#{id}")), id_bg, id_ink).font_family(FONT_MONO),
-                ),
+                )
+                .children(beside),
         )
-        .child(field(t, "START", self.clock(entry.started_at)))
-        .child(field(t, "END", end))
-        .child(field(t, "DURATION", fmt_hm(entry.seconds(now))))
-        .child(field(
-            t,
-            "NOTE",
-            entry.note.clone().unwrap_or_else(|| "—".to_string()),
-        ))
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap(space::S2)
-                .child(
-                    // A running entry has no end yet, so there is no range for
-                    // the form to edit — the timer's Stop is what finishes it.
-                    div().flex_1().when(!running, |d| {
-                        d.child(
-                            Button::new("inspect-edit", i18n::text(cx, "edit"))
-                                .tone(Tone::Quiet)
-                                .size(Size::Sm)
-                                // The inline form lives in the day's entry table, so
-                                // editing steps to the day it belongs to first —
-                                // otherwise the form opens where nothing draws it.
-                                .render(
-                                    t,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.go_to(this.day_of(clone.started_at), Scope::Day, cx);
-                                        this.edit(Some(&clone), cx);
-                                    }),
-                                ),
-                        )
-                    }),
-                )
-                .child(
-                    IconButton::new("inspect-delete", "trash")
-                        .render(t, cx.listener(move |this, _, _, cx| this.delete(id, cx))),
-                ),
+                .flex_none()
+                .map(|d| {
+                    if flat {
+                        d.gap(space::S6)
+                    } else {
+                        d.flex_col().gap(space::S3)
+                    }
+                })
+                .child(field(
+                    t,
+                    i18n::text(cx, "start-label"),
+                    self.clock(entry.started_at),
+                ))
+                .child(field(t, i18n::text(cx, "end-label"), end))
+                .child(field(
+                    t,
+                    i18n::text(cx, "duration-label"),
+                    fmt_hm(entry.seconds(now)),
+                )),
         )
+        // Under the grid there is no room to say that there is no note.
+        .when(!flat || entry.note.is_some(), |d| {
+            d.child(field(
+                t,
+                i18n::text(cx, "note-label"),
+                entry.note.clone().unwrap_or_else(|| "—".to_string()),
+            ))
+        })
+        .children(below)
         .into_any_element()
     }
 
     /// The selected entry, if it is still there. Selection is by id, so an entry
     /// deleted by the other process disappears from here on the next reload
     /// instead of lingering as a stale card.
-    fn selected_entry(&self) -> Option<&Entry> {
+    pub(super) fn selected_entry(&self) -> Option<&Entry> {
         let id = self.selected?;
         self.span.iter().find(|e| e.id == id)
     }
 }
 
 /// One labelled value in the inspector.
-fn field(t: Theme, label: &'static str, value: String) -> gpui::Div {
+fn field(t: Theme, label: String, value: String) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -483,12 +542,20 @@ fn within_day(start: i64, end: i64, day_start: i64) -> Option<(i64, i64)> {
 /// A day column's heading. The first column of the week and the first day of a
 /// month spell the month out — `Wed 1 Jul` — because that is where a reader loses
 /// track of which month they are looking at.
-fn day_label(date: Ymd, first: bool) -> String {
-    let day = &weekday_name(date)[..3];
+fn day_label(l: &I18n, date: Ymd, first: bool) -> String {
+    let weekday = weekday_short(l, weekday(date));
+    let day = date.d.to_string();
     if first || date.d == 1 {
-        format!("{day} {} {}", date.d, &super::month_name(date)[..3])
+        l.text_args(
+            "column-day-month",
+            &[
+                ("weekday", &weekday),
+                ("day", &day),
+                ("month", &super::month_short(l, date.m)),
+            ],
+        )
     } else {
-        format!("{day} {}", date.d)
+        format!("{weekday} {day}")
     }
 }
 
@@ -611,15 +678,16 @@ mod tests {
 
     #[test]
     fn the_first_column_and_every_first_of_a_month_spell_the_month() {
+        let en = I18n::new(crate::i18n::Locale::EnUs);
         let ymd = |y, m, d| Ymd { y, m, d };
         // A week entirely inside one month: only the first column spells it.
-        assert_eq!(day_label(ymd(2026, 7, 20), true), "Mon 20 Jul");
-        assert_eq!(day_label(ymd(2026, 7, 21), false), "Tue 21");
+        assert_eq!(day_label(&en, ymd(2026, 7, 20), true), "Mon 20 Jul");
+        assert_eq!(day_label(&en, ymd(2026, 7, 21), false), "Tue 21");
         // A week that crosses into August: the 1st spells its new month.
-        assert_eq!(day_label(ymd(2026, 7, 27), true), "Mon 27 Jul");
-        assert_eq!(day_label(ymd(2026, 7, 31), false), "Fri 31");
-        assert_eq!(day_label(ymd(2026, 8, 1), false), "Sat 1 Aug");
-        assert_eq!(day_label(ymd(2026, 8, 2), false), "Sun 2");
+        assert_eq!(day_label(&en, ymd(2026, 7, 27), true), "Mon 27 Jul");
+        assert_eq!(day_label(&en, ymd(2026, 7, 31), false), "Fri 31");
+        assert_eq!(day_label(&en, ymd(2026, 8, 1), false), "Sat 1 Aug");
+        assert_eq!(day_label(&en, ymd(2026, 8, 2), false), "Sun 2");
     }
 
     #[test]

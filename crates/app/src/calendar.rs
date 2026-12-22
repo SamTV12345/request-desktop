@@ -15,7 +15,7 @@
 //! two-minute entry is too small to click — so it lives apart from the drawing.
 //!
 //! Everything here is drawn by something: `month_grid` by the month view,
-//! `year_bars` and `MONTHS_SHORT` by the year strip, `block` and `hour_window` by
+//! `year_bars` by the year strip, `block` and `hour_window` by
 //! the week grid, `iso_week` by the week title. The `#[allow(dead_code)]` markers
 //! that stood here while those views were being built are gone — an allow that
 //! outlives its reason is how a module starts rotting.
@@ -25,12 +25,6 @@ use crate::track::{Ymd, days_from_civil, days_in_month, step_day, week_start};
 // view switcher, with Day / Week / Month, and a second enum for the same choice
 // would have been one more thing to keep in step. Year and Day-as-a-grid are the
 // remaining design views; they belong in `Scope` when they land, not in a rival.
-
-/// Three-letter month names for the year strip, which has twelve columns and no
-/// room for "September".
-pub const MONTHS_SHORT: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
 
 /// The month grid: whole weeks, Monday first, covering every day of `date`'s month
 /// plus the head and tail days that share those weeks.

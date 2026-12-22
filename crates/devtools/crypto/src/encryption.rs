@@ -200,7 +200,7 @@ pub(crate) fn crypto_js_decrypt(algo: &str, spec: KeySpec, payload: &str) -> Res
 // usually holds a half-pasted payload) only reports inside its own section.
 pub(crate) fn run_encryption(a: &Args) -> Result<String> {
     Ok(format!(
-        "{}\n{}\n",
+        "{}\n\n{}\n",
         crate::section(
             "Encrypt",
             crypto_js_encrypt(

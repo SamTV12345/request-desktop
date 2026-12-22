@@ -45,7 +45,7 @@ pub(crate) fn bcrypt_compare(a: &Args) -> Result<String> {
 
 pub(crate) fn run_bcrypt(a: &Args) -> Result<String> {
     Ok(format!(
-        "{}\n{}\n",
+        "{}\n\n{}\n",
         crate::section("Hash", bcrypt_hash(a)),
         crate::section("Compare string with hash", bcrypt_compare(a))
     ))

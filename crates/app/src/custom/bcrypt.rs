@@ -108,9 +108,10 @@ impl Pane {
         match bcrypt_hash_with_rounds(&text, rounds) {
             Ok(hash) => {
                 self.hash = Ok(hash);
-                self.status = format!(
-                    "Hashed with {} salt rounds. Press Hash again for a different salt.",
-                    rounds.clamp(4, 31)
+                self.status = i18n::text_args(
+                    cx,
+                    "bcrypt-hashed",
+                    &[("rounds", &rounds.clamp(4, 31).to_string())],
                 )
                 .into();
                 self.failed = false;
@@ -139,7 +140,7 @@ impl Pane {
     }
 
     /// `label` above a field, the rhythm the generic form uses.
-    fn field(t: Theme, label: &'static str, input: impl IntoElement) -> gpui::Div {
+    fn field(t: Theme, label: String, input: impl IntoElement) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -157,17 +158,12 @@ impl Pane {
 
 /// The verdict badge: the colour carries the answer, the icon repeats it for
 /// anyone who cannot use the colour, and the words repeat it again.
-fn badge(t: Theme, verdict: &Verdict) -> gpui::Div {
+fn badge(t: Theme, verdict: &Verdict, cx: &gpui::App) -> gpui::Div {
     let (label, icon, ink, bg) = match verdict {
-        Verdict::Idle => (
-            "Waiting for a hash",
-            "clock",
-            t.text_muted(),
-            t.tag_neutral().0,
-        ),
-        Verdict::Matches => ("Matches", "check", t.success(), t.success_wash()),
-        Verdict::Differs => ("Does not match", "close", t.danger(), t.danger_wash()),
-        Verdict::Malformed => ("Not a bcrypt hash", "alert", t.warning(), t.warning_wash()),
+        Verdict::Idle => ("waiting-hash", "clock", t.text_muted(), t.tag_neutral().0),
+        Verdict::Matches => ("bcrypt-matches", "check", t.success(), t.success_wash()),
+        Verdict::Differs => ("bcrypt-differs", "close", t.danger(), t.danger_wash()),
+        Verdict::Malformed => ("bcrypt-malformed", "alert", t.warning(), t.warning_wash()),
     };
     div()
         .flex()
@@ -183,7 +179,7 @@ fn badge(t: Theme, verdict: &Verdict) -> gpui::Div {
         .text_size(text::CONTROL)
         .text_color(ink)
         .child(icon_tinted(icon, text::CONTROL, ink))
-        .child(label)
+        .child(i18n::text(cx, label))
 }
 
 impl Render for Pane {
@@ -211,7 +207,7 @@ impl Render for Pane {
                     .flex_col()
                     .gap(space::S3)
                     .min_h(size::CARD_MIN_H)
-                    .child(section_label(t, "Hash").px_0().pt_0())
+                    .child(section_label(t, i18n::text(cx, "hash")).px_0().pt_0())
                     .child(
                         // The two fields sit side by side until the pane is too
                         // narrow, then they stack instead of squeezing.
@@ -220,14 +216,18 @@ impl Render for Pane {
                             .flex_wrap()
                             .gap(space::S3)
                             .child(
-                                Self::field(t, "String", self.text.clone())
+                                Self::field(t, i18n::text(cx, "bcrypt-string"), self.text.clone())
                                     .flex_1()
                                     .min_w(size::URL_MIN),
                             )
                             .child(
-                                Self::field(t, "Salt rounds", self.rounds.clone())
-                                    .flex_none()
-                                    .w(size::METHOD),
+                                Self::field(
+                                    t,
+                                    i18n::text(cx, "bcrypt-rounds"),
+                                    self.rounds.clone(),
+                                )
+                                .flex_none()
+                                .w(size::METHOD),
                             ),
                     )
                     .child(
@@ -275,7 +275,7 @@ impl Render for Pane {
                     .gap(space::S3)
                     .min_h(size::CARD_MIN_H)
                     .child(
-                        section_label(t, "Compare a string with a hash")
+                        section_label(t, i18n::text(cx, "bcrypt-compare"))
                             .px_0()
                             .pt_0(),
                     )
@@ -285,17 +285,21 @@ impl Render for Pane {
                             .flex_wrap()
                             .gap(space::S3)
                             .child(
-                                Self::field(t, "String", self.candidate.clone())
-                                    .flex_1()
-                                    .min_w(size::URL_MIN),
+                                Self::field(
+                                    t,
+                                    i18n::text(cx, "bcrypt-string"),
+                                    self.candidate.clone(),
+                                )
+                                .flex_1()
+                                .min_w(size::URL_MIN),
                             )
                             .child(
-                                Self::field(t, "Hash", self.against.clone())
+                                Self::field(t, i18n::text(cx, "bcrypt-hash"), self.against.clone())
                                     .flex_1()
                                     .min_w(size::URL_MIN),
                             ),
                     )
-                    .child(badge(t, &verdict)),
+                    .child(badge(t, &verdict, cx)),
             )
             .child(
                 Note::new(self.status.clone())

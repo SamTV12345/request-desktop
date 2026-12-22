@@ -71,7 +71,7 @@ pub(crate) fn eta_calculator(args: &Args) -> anyhow::Result<String> {
     // representable date.
     let end = started_at
         .checked_add(SignedDuration::from_millis(duration_ms.trunc() as i64))
-        .map(|end| end.strftime("%Y-%m-%dT%H:%M:%S%.f+00:00").to_string())
+        .map(|end| end.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
         .map_err(|_| anyhow::anyhow!("out of representable range"));
     Ok(format!(
         "{}{}",

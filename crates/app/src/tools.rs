@@ -25,12 +25,20 @@ pub const MAX_SHORTCUTS: usize = 9;
 /// No `Debug`/`PartialEq`: `rp_devtools::Tool` derives neither (it holds a `fn`
 /// pointer), so the tests compare ids and labels rather than whole groups.
 pub struct Group {
-    pub label: &'static str,
+    /// `None` is the pinned group. What it is called on screen is
+    /// [`category_key`]'s to say.
+    pub category: Option<Category>,
     /// The rows, in the order they are drawn.
     pub tools: Vec<&'static Tool>,
     /// `true` for the favourites group, which is drawn with a star and whose rows
     /// carry a dot and a shortcut hint.
     pub pinned: bool,
+}
+
+/// The translation key of a category: `category-web` for the heading,
+/// `category-web-short` for the filter tag.
+pub fn category_key(cat: Category) -> String {
+    format!("category-{}", format!("{cat:?}").to_lowercase())
 }
 
 /// Parse the stored list. Unknown ids are dropped here rather than at every use:
@@ -66,7 +74,6 @@ pub fn toggle(list: &mut Vec<String>, id: &str) {
 
 /// One tag in the filter row.
 pub struct Tag {
-    pub label: &'static str,
     /// `None` is the "All" tag, which clears the filter.
     pub category: Option<Category>,
     /// Only "All" carries one, as in the design.
@@ -86,7 +93,6 @@ pub struct Tag {
 /// there is nothing behind "Images" but an empty list.
 pub fn tags(matches: &[&'static Tool], active: Option<Category>) -> Vec<Tag> {
     let mut out = vec![Tag {
-        label: "All",
         category: None,
         count: Some(matches.len()),
         on: active.is_none(),
@@ -94,7 +100,6 @@ pub fn tags(matches: &[&'static Tool], active: Option<Category>) -> Vec<Tag> {
     for cat in Category::ALL {
         if matches.iter().any(|t| t.category == cat) {
             out.push(Tag {
-                label: cat.short(),
                 category: Some(cat),
                 count: None,
                 on: active == Some(cat),
@@ -135,7 +140,7 @@ pub fn grouped(matches: &[&'static Tool], favorites: &[String]) -> Vec<Group> {
         .collect();
     if !pinned.is_empty() {
         out.push(Group {
-            label: "Pinned",
+            category: None,
             tools: pinned,
             pinned: true,
         });
@@ -150,7 +155,7 @@ pub fn grouped(matches: &[&'static Tool], favorites: &[String]) -> Vec<Group> {
     cats.sort_by_key(|c| c.label());
     for cat in cats {
         out.push(Group {
-            label: cat.label(),
+            category: Some(cat),
             tools: matches
                 .iter()
                 .filter(|t| t.category == cat)
@@ -165,6 +170,7 @@ pub fn grouped(matches: &[&'static Tool], favorites: &[String]) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{I18n, Locale};
 
     fn all() -> Vec<&'static Tool> {
         rp_devtools::search("")
@@ -185,7 +191,13 @@ mod tests {
         assert_eq!(placed, tools.len(), "no tool lost, none duplicated");
         // And every group has a real heading rather than a debug name.
         for g in &groups {
-            assert!(!g.label.is_empty());
+            let key = category_key(g.category.expect("nothing is pinned here"));
+            for locale in [Locale::EnUs, Locale::DeDe] {
+                let l = I18n::new(locale);
+                assert_ne!(l.text(&key), key, "no heading for it");
+                let short = format!("{key}-short");
+                assert_ne!(l.text(&short), short, "no tag for it");
+            }
             assert!(
                 !g.tools.is_empty(),
                 "an empty group is a heading over nothing"
@@ -202,7 +214,7 @@ mod tests {
         let fav = vec![tool("uuid-generator").id.to_string()];
         let groups = grouped(&tools, &fav);
         assert!(groups[0].pinned, "the favourites group leads");
-        assert_eq!(groups[0].label, "Pinned");
+        assert_eq!(groups[0].category, None);
         assert_eq!(groups[0].tools.len(), 1);
         let elsewhere = groups[1..]
             .iter()
@@ -221,7 +233,10 @@ mod tests {
         let groups = grouped(&tools, &fav);
         let ids: Vec<&str> = groups[0].tools.iter().map(|t| t.id).collect();
         assert_eq!(ids, vec!["uuid-generator", "bcrypt"], "not re-sorted");
-        let labels: Vec<&str> = groups[1..].iter().map(|g| g.label).collect();
+        let labels: Vec<&str> = groups[1..]
+            .iter()
+            .filter_map(|g| g.category.map(Category::label))
+            .collect();
         let mut sorted = labels.clone();
         sorted.sort_unstable();
         assert_eq!(labels, sorted);
@@ -259,7 +274,7 @@ mod tests {
         );
         // Exactly one is lit, and "All" leads.
         assert_eq!(with_crypto.iter().filter(|tag| tag.on).count(), 1);
-        assert_eq!(with_crypto[0].label, "All");
+        assert_eq!(with_crypto[0].category, None);
         assert!(!with_crypto[0].on);
         assert!(tags(&all_tools, None)[0].on, "no filter means All is lit");
     }

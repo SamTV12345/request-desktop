@@ -68,9 +68,8 @@ impl rsa::rand_core::CryptoRng for RsaRng {}
 
 pub(crate) fn run_rsa(a: &Args) -> Result<String> {
     // ponytail: generation is CPU-bound and blocking — 4096 bits takes seconds
-    // to a minute — while the UI calls `run` on every keystroke. So nothing is
-    // computed until `generate` is explicitly switched on. Upgrade path: move
-    // the tool off Kind::Pure onto a background task.
+    // to a minute — so nothing is computed until `generate` is
+    // switched on: the pane does that with its button, on a background thread.
     if !b(a, "generate", false) {
         return Ok("set generate to true to produce a key pair".into());
     }
@@ -129,7 +128,7 @@ pub static TOOL: Tool = Tool {
     fields: &[
         Field::select("bits", "Key size (bits)", RSA_KEY_SIZES, "2048"),
         Field::select("format", "PEM format", RSA_FORMATS, "PKCS#8"),
-        Field::bool("generate", "Generate (slow, off by default)", "false"),
+        Field::bool("generate", "Generate", "false"),
     ],
     kind: Kind::Pure,
     run: run_rsa,

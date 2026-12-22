@@ -64,12 +64,16 @@ pub fn extensions_for_mime(mime: &str) -> Vec<&'static str> {
 /// it-tools has one card per direction, both live at once — no mode toggle.
 pub(crate) fn mime_types(args: &Args) -> Result<String> {
     let t = tool("mime-types");
+    // The first panel ends in a newline when it found something and does not when
+    // it did not; a blank line has to follow either way, or the second heading is
+    // read as part of the first panel.
     Ok(format!(
-        "{}{}",
+        "{}\n\n{}",
         section(
             "Mime type to extension",
             mime_to_extensions(arg(args, t, "mime_type").trim())
-        ),
+        )
+        .trim_end(),
         section(
             "File extension to mime type",
             extension_to_mime(arg(args, t, "extension").trim().trim_start_matches('.'))

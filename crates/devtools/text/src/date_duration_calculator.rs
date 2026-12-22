@@ -166,7 +166,8 @@ fn date_duration(a: &Args) -> Result<String> {
             )),
         ),
     ]
-    .join("\n"))
+    .map(|panel| panel.trim_end().to_string())
+    .join("\n\n"))
 }
 
 pub static TOOL: Tool = Tool {

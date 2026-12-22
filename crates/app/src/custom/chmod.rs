@@ -24,12 +24,13 @@ use rp_ui::layout::{card, section_label};
 use rp_ui::theme::{self, FONT_MONO, Theme};
 use rp_ui::tokens::{control, radius, size, space, text};
 
-/// Display labels for the two axes. Their own constants because the registry's
+/// The two axes, by the end of their translation keys (`chmod-owner`). Their own
+/// constants because the registry's
 /// are lowercase keys used to build field names, not headings — but they must
 /// stay in the registry's order, which `the_grid_axes_are_the_order_chmod_forms_expects`
 /// checks against it.
-const GROUPS: [&str; 3] = ["Owner", "Group", "Public"];
-const SCOPES: [&str; 3] = ["Read", "Write", "Execute"];
+const GROUPS: [&str; 3] = ["owner", "group", "public"];
+const SCOPES: [&str; 3] = ["read", "write", "execute"];
 
 pub struct Pane {
     /// `[owner, group, public][read, write, execute]`, the order `chmod_forms`
@@ -40,7 +41,7 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             // 644, the default a freshly written file gets — a more useful
             // starting point than all-off, which reads as "nobody may do
@@ -50,13 +51,13 @@ impl Pane {
                 [true, false, false],
                 [true, false, false],
             ],
-            status: "Tick the permissions; the octal and symbolic forms follow.".into(),
+            status: i18n::text(cx, "chmod-hint").into(),
         }
     }
 
-    fn copy(&mut self, what: &'static str, value: String, cx: &mut Context<Self>) {
+    fn copy(&mut self, what: SharedString, value: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(value));
-        self.status = format!("{what} copied to the clipboard.").into();
+        self.status = i18n::text_args(cx, "copied-what", &[("what", &what)]).into();
         cx.notify();
     }
 
@@ -65,7 +66,7 @@ impl Pane {
     fn result_row(
         &self,
         t: Theme,
-        label: &'static str,
+        label: SharedString,
         value: String,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -75,7 +76,7 @@ impl Pane {
             .items_center()
             .gap(space::S3)
             .min_w_0()
-            .child(label_cell(t, label))
+            .child(label_cell(t, label.clone()))
             .child(
                 div()
                     .id(SharedString::from(format!("chmod-value-{label}")))
@@ -103,9 +104,9 @@ impl Pane {
                     .hover(|s| s.bg(t.accent_wash()).text_color(t.accent))
                     .child(icon_tinted("copy", text::SMALL, t.text_muted()))
                     .child(i18n::text(cx, "copy"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.copy(label, to_copy.clone(), cx)),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy(label.clone(), to_copy.clone(), cx)
+                    })),
             )
     }
 
@@ -164,7 +165,7 @@ impl Render for Pane {
                         .text_center()
                         .text_size(text::LABEL)
                         .text_color(t.text_label())
-                        .child(scope),
+                        .child(i18n::text(cx, &format!("chmod-{scope}"))),
                 );
             }
             head
@@ -178,7 +179,7 @@ impl Render for Pane {
                     .truncate()
                     .text_size(text::CONTROL)
                     .text_color(t.text)
-                    .child(*name),
+                    .child(i18n::text(cx, &format!("chmod-{name}"))),
             );
             for scope in 0..SCOPES.len() {
                 row = row.child(self.cell(t, group, scope, cx));
@@ -203,7 +204,11 @@ impl Render for Pane {
                     .flex()
                     .flex_col()
                     .gap(space::S2)
-                    .child(section_label(t, "Permissions").px_0().pt_0())
+                    .child(
+                        section_label(t, i18n::text(cx, "chmod-permissions"))
+                            .px_0()
+                            .pt_0(),
+                    )
                     .child(grid),
             )
             .child(
@@ -211,7 +216,7 @@ impl Render for Pane {
                     .flex()
                     .flex_col()
                     .gap(space::S2)
-                    .child(section_label(t, "Result").px_0().pt_0())
+                    .child(section_label(t, i18n::text(cx, "result")).px_0().pt_0())
                     // The octal on its own, big: it is the number you actually
                     // came for, and a 12pt line in a text area buried it.
                     .child(
@@ -221,9 +226,24 @@ impl Render for Pane {
                             .text_color(t.accent)
                             .child(SharedString::from(octal.clone())),
                     )
-                    .child(self.result_row(t, "Octal", octal.clone(), cx))
-                    .child(self.result_row(t, "Symbolic", symbolic, cx))
-                    .child(self.result_row(t, "Command", format!("chmod {octal} path"), cx)),
+                    .child(self.result_row(
+                        t,
+                        i18n::text(cx, "chmod-octal").into(),
+                        octal.clone(),
+                        cx,
+                    ))
+                    .child(self.result_row(
+                        t,
+                        i18n::text(cx, "chmod-symbolic").into(),
+                        symbolic,
+                        cx,
+                    ))
+                    .child(self.result_row(
+                        t,
+                        i18n::text(cx, "chmod-command").into(),
+                        format!("chmod {octal} path"),
+                        cx,
+                    )),
             )
             .child(Note::new(self.status.clone()).render(t))
     }
@@ -254,11 +274,8 @@ mod tests {
         // The headings this panel draws must name the registry's axes, in the
         // registry's order — otherwise the grid is labelled for one layout and
         // computed for another.
-        assert_eq!(GROUPS.map(str::to_lowercase), CHMOD_GROUPS);
-        assert_eq!(
-            SCOPES.map(str::to_lowercase),
-            CHMOD_SCOPES.map(|(label, _)| label)
-        );
+        assert_eq!(GROUPS, CHMOD_GROUPS);
+        assert_eq!(SCOPES, CHMOD_SCOPES.map(|(label, _)| label));
         assert_eq!(CHMOD_SCOPES.map(|(_, bit)| bit), [4, 2, 1]);
     }
 

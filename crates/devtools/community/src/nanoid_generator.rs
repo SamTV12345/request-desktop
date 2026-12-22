@@ -19,7 +19,12 @@ pub(crate) fn nanoid(a: &Args) -> Result<String> {
     if !(1..=100).contains(&count) {
         bail!("quantity must be between 1 and 100");
     }
-    let alphabet: Vec<char> = s(a, "alphabet", NANOID_ALPHABET).chars().collect();
+    // The field opens empty, and empty means the standard alphabet.
+    let alphabet = match s(a, "alphabet", "") {
+        "" => NANOID_ALPHABET,
+        own => own,
+    };
+    let alphabet: Vec<char> = alphabet.chars().collect();
     if alphabet.len() < 2 {
         bail!("the alphabet needs at least two distinct characters");
     }
@@ -40,7 +45,7 @@ pub static TOOL: Tool = Tool {
     fields: &[
         Field::number("size", "Length", "21"),
         Field::number("count", "How many", "5"),
-        Field::text("alphabet", "Alphabet"),
+        Field::text("alphabet", "Alphabet (empty = A–Z, a–z, 0–9, _ and -)"),
     ],
     kind: Kind::Pure,
     run: nanoid,
