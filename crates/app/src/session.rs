@@ -3,13 +3,16 @@
 //! `main.rs` is a binary: anything that lives there cannot be exercised by
 //! `cargo test`. How the app reacts to a broken, empty or unreadable file is
 //! exactly the behaviour that needs pinning, so it lives here instead.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rp_core::{Environment, Item, Request, bru, httpfile, vars};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub requests: Vec<Request>,
+    /// For a collection, the file each of `requests` is in. Empty otherwise: a
+    /// `.http` file is one file for all of them.
+    pub paths: Vec<PathBuf>,
     /// Environments found for this source: `environments/*.bru` for a Bruno
     /// collection, `http-client.env.json` for a `.http` file.
     pub environments: Vec<Environment>,
@@ -50,6 +53,7 @@ pub fn load(path: &Path) -> Result<Loaded> {
                 .with_context(|| format!("cannot open collection {}", path.display()))?;
             Ok(Loaded {
                 requests: flatten(&c.items),
+                paths: flatten_paths(&c.items),
                 environments: c.environments,
                 declared: Vec::new(),
             })
@@ -74,8 +78,101 @@ pub fn load(path: &Path) -> Result<Loaded> {
                 requests,
                 environments,
                 declared,
+                ..Default::default()
             })
         }
+    }
+}
+
+/// Write request `index` of the source at `path` back to disk.
+///
+/// `file` is the request's own file when the source is a collection. In a `.http`
+/// file only that request's lines are touched, read afresh from disk so that an
+/// edit made elsewhere since it was opened is not undone.
+pub fn save(path: &Path, file: Option<&Path>, index: usize, request: &Request) -> Result<()> {
+    let target = file.unwrap_or(path);
+    let text = match (file, kind_of(path)) {
+        (None, Kind::Http) => httpfile::replace(&read(path)?, index, request)?,
+        (None, Kind::Collection) => bail!("{} is a folder", path.display()),
+        _ => bru::serialize(request),
+    };
+    std::fs::write(target, text).with_context(|| format!("cannot write {}", target.display()))
+}
+
+/// Whether a request can be added to the source at `path`. A lone `.bru` file is
+/// one request and stays one.
+pub fn can_add(path: &Path) -> bool {
+    kind_of(path) != Kind::Bru
+}
+
+/// Add an empty request named after `base` to the source at `path`, on disk, so
+/// that it exists like every other one from the start. Returns its index.
+pub fn add_request(path: &Path, base: &str) -> Result<usize> {
+    let loaded = if path.exists() {
+        load(path)?
+    } else {
+        Loaded::default()
+    };
+    let taken = |name: &str| loaded.requests.iter().any(|r| r.name == name);
+    let name = std::iter::once(base.to_string())
+        .chain((2..).map(|n| format!("{base} {n}")))
+        .find(|n| !taken(n))
+        .unwrap_or_default();
+    let mut request = Request {
+        name,
+        method: "GET".into(),
+        url: "https://example.com".into(),
+        ..Default::default()
+    };
+    if kind_of(path) == Kind::Http {
+        let src = if path.exists() {
+            read(path)?
+        } else {
+            String::new()
+        };
+        std::fs::write(path, httpfile::append(&src, &request))
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        return Ok(loaded.requests.len());
+    }
+
+    // Last in the collection's own folder, which is also last in the list.
+    request.seq = loaded.requests.iter().map(|r| r.seq).max().unwrap_or(0) + 1;
+    for (key, value) in [
+        ("meta.type", "http"),
+        ("http.body", "none"),
+        ("http.auth", "inherit"),
+    ] {
+        request.extra.insert(key.into(), value.into());
+    }
+    let file = (1..)
+        .map(|n| match n {
+            1 => path.join(format!("{}.bru", file_name(&request.name))),
+            n => path.join(format!("{} {n}.bru", file_name(&request.name))),
+        })
+        .find(|f| !f.exists())
+        .context("no free file name")?;
+    std::fs::write(&file, bru::serialize(&request))
+        .with_context(|| format!("cannot write {}", file.display()))?;
+    load(path)?
+        .paths
+        .iter()
+        .position(|p| *p == file)
+        .context("the new request does not show up in the collection")
+}
+
+/// `name` without the characters Windows or a path would choke on.
+fn file_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    match clean.trim_matches([' ', '.']) {
+        "" => "request".into(),
+        s => s.into(),
     }
 }
 
@@ -137,10 +234,21 @@ pub fn flatten(items: &[Item]) -> Vec<Request> {
     out
 }
 
+/// The files behind [`flatten`]'s requests, in the same order.
+pub fn flatten_paths(items: &[Item]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::Request { path, .. } => out.push(path.clone()),
+            Item::Folder { items, .. } => out.extend(flatten_paths(items)),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// A scratch directory that cleans itself up, so tests leave no litter.
     struct Tmp(PathBuf);
@@ -385,5 +493,58 @@ mod tests {
         ];
         let names: Vec<String> = flatten(&tree).into_iter().map(|r| r.name).collect();
         assert_eq!(names, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_collection_request_is_saved_to_its_own_file() {
+        let t = Tmp::new("save-coll");
+        let bru = |n: &str| {
+            format!(
+                "meta {{\n  name: {n}\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: https://x.test/{n}\n}}\n"
+            )
+        };
+        t.write("sub/a.bru", bru("a"));
+        let b = t.write("b.bru", bru("b"));
+        let loaded = load(&t.0).unwrap();
+        assert_eq!(loaded.paths.len(), loaded.requests.len());
+        let mut a = loaded.requests[0].clone();
+        a.url = "https://x.test/changed".into();
+        save(&t.0, Some(&loaded.paths[0]), 0, &a).unwrap();
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), bru("b"));
+        assert_eq!(load(&t.0).unwrap().requests[0].url, a.url);
+        assert!(save(&t.0, None, 0, &a).is_err());
+    }
+
+    #[test]
+    fn a_new_request_lands_last_with_a_free_name() {
+        let t = Tmp::new("add");
+        t.write(
+            "c/z.bru",
+            "meta {\n  name: New\n  type: http\n  seq: 7\n}\n\nget {\n  url: https://x.test\n}\n",
+        );
+        let coll = t.0.join("c");
+        assert!(can_add(&coll) && !can_add(&coll.join("z.bru")));
+        assert_eq!(add_request(&coll, "New").unwrap(), 1);
+        let loaded = load(&coll).unwrap();
+        assert_eq!(loaded.requests[1].name, "New 2");
+        assert_eq!(loaded.requests[1].auth, rp_core::Auth::Inherit);
+
+        // A file that is not there yet is created.
+        let http = t.0.join("fresh.http");
+        assert_eq!(add_request(&http, "New").unwrap(), 0);
+        assert_eq!(add_request(&http, "New").unwrap(), 1);
+        let names: Vec<_> = load(&http)
+            .unwrap()
+            .requests
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, ["New", "New 2"]);
+    }
+
+    #[test]
+    fn a_request_name_makes_a_legal_file_name() {
+        assert_eq!(file_name("GET /a:b?"), "GET -a-b-");
+        assert_eq!(file_name(" .. "), "request");
     }
 }

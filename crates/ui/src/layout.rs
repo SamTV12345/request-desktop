@@ -82,7 +82,8 @@ pub fn sidebar_row(t: Theme, selected: bool) -> gpui::Div {
         // The ink is set here rather than left to the caller, because a caller that
         // colours its own label would otherwise paint dark text on the accent.
         .when(selected, |d| d.bg(t.accent).text_color(t.on_accent()))
-        .hover(|s| s.bg(t.hover()))
+        // Not on the selected row: its dark ink on the hover wash is unreadable.
+        .when(!selected, |d| d.hover(|s| s.bg(t.hover())))
 }
 /// A centred icon, a one-line heading and a quieter hint — for every "there is
 /// nothing here yet" in the shell.
@@ -90,9 +91,10 @@ pub fn empty_state(
     cx: &App,
     t: Theme,
     glyph: &'static str,
-    heading: &'static str,
-    hint: &'static str,
-) -> impl IntoElement + use<> {
+    heading: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> impl IntoElement {
+    let (heading, hint) = (heading.into(), hint.into());
     div()
         .flex()
         .flex_1()
