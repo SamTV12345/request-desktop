@@ -25,7 +25,38 @@ const TRACKERS: &[&str] = &[
     "fbclid", "gclid", "dclid", "msclkid", "mc_eid", "mc_cid", "igshid", "ref", "ref_src",
     "si", "spm", "yclid", "_ga", "_gl", "vero_id", "oly_enc_id", "hsCtaTracking",
     "__hstc", "__hssc", "__hsfp", "wickedid", "twclid", "ttclid",
+    "gbraid", "wbraid", "gad_source", "gad_campaignid", "srsltid", "igsh", "li_fat_id", "epik",
+    "_hsenc", "_hsmi", "mkt_tok", "rb_clickid", "s_cid", "ml_subscriber", "ml_subscriber_hash",
 ];
+
+/// What a shop adds to its own product links. Only on its own host: `sr` or
+/// `keywords` is a real parameter elsewhere.
+const AMAZON: &[&str] = &[
+    "qid",
+    "sr",
+    "sprefix",
+    "crid",
+    "dib",
+    "dib_tag",
+    "keywords",
+    "ref_",
+    "tag",
+    "linkCode",
+    "linkId",
+    "ascsubtag",
+    "content-id",
+    "smid",
+    "_encoding",
+    "creative",
+    "creativeASIN",
+];
+
+fn is_amazon(base: &str) -> bool {
+    let host = base.split_once("://").map_or(base, |(_, r)| r);
+    let host = host.split('/').next().unwrap_or_default();
+    host.split('.')
+        .any(|label| label.eq_ignore_ascii_case("amazon"))
+}
 
 /// `utm_` is matched as a prefix, not as a fixed list: Google keeps minting new
 /// ones (`utm_id`, `utm_source_platform`, `utm_creative_format`) and every one
@@ -44,10 +75,21 @@ fn url_cleaner(a: &Args) -> Result<String> {
         bail!("paste a URL with tracking parameters, for example a link out of a newsletter");
     }
     let (base, query, fragment) = split_url_parts(url);
+    let amazon = is_amazon(base);
     let (mut kept, mut removed) = (Vec::new(), Vec::new());
+    // Amazon also puts the click path into the path itself: `/dp/B000/ref=sr_1_1`.
+    let base = match base.find("/ref=") {
+        Some(at) if amazon => {
+            removed.push(&base[at..]);
+            &base[..at]
+        }
+        _ => base,
+    };
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (key, _) = pair.split_once('=').unwrap_or((pair, ""));
-        if is_tracking(key) {
+        let shop = amazon
+            && (AMAZON.contains(&key) || key.starts_with("pd_rd_") || key.starts_with("pf_rd_"));
+        if is_tracking(key) || shop {
             removed.push(pair);
         } else {
             kept.push(pair);
@@ -139,5 +181,16 @@ mod tests {
         let all = ok("url-cleaner", &[("url", "https://x.test/p?gclid=1&si=2")]);
         assert!(all.contains("Clean URL:\nhttps://x.test/p\n"), "{all}");
         assert!(run("url-cleaner", &[("url", "  ")]).is_err());
+    }
+
+    #[test]
+    fn a_shop_link_is_cut_to_the_product() {
+        let clean = |url| ok("url-cleaner", &[("url", url)]);
+        assert!(
+            clean("https://www.amazon.de/Foo/dp/B000/ref=sr_1_1?keywords=x&qid=1&th=1")
+                .starts_with("Clean URL:\nhttps://www.amazon.de/Foo/dp/B000?th=1\n")
+        );
+        // The same names mean something on other hosts.
+        assert!(clean("https://x.de/ref=1?keywords=x").contains("https://x.de/ref=1?keywords=x\n"));
     }
 }

@@ -28,6 +28,9 @@ pub(crate) fn jwt_generator(a: &Args) -> Result<String> {
     let secret = s(a, "secret", DEFAULT_SECRET);
     let claims: Value = serde_json::from_str(s(a, "payload", DEFAULT_CLAIMS).trim())
         .context("the payload is not valid JSON")?;
+    if !claims.is_object() {
+        bail!("the payload has to be a JSON object, for example {{\"sub\": \"42\"}}");
+    }
     // Compact, key order preserved — the token must be reproducible from what
     // the user typed, so no injected `iat`.
     let header = json!({ "alg": alg, "typ": "JWT" });
@@ -71,3 +74,14 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: jwt_generator,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claims_are_an_object() {
+        let args = Args::from([("payload".to_string(), "[1]".to_string())]);
+        assert!(jwt_generator(&args).is_err());
+    }
+}

@@ -11,10 +11,35 @@ pub(crate) fn json_to_xml(args: &Args) -> Result<String> {
         .as_object()
         .ok_or_else(|| anyhow!("XML needs a JSON object at the root"))?;
     let mut out = String::new();
-    for (k, child) in obj {
-        write_element(k, child, &mut out)?;
+    // A document has exactly one root. An object with one key that is not a list
+    // brings its own; anything else gets one, or no parser would read it.
+    match obj.iter().next() {
+        Some((k, child)) if obj.len() == 1 && !child.is_array() && !k.starts_with('_') => {
+            write_element(k, child, &mut out)?;
+        }
+        _ => write_element("root", &v, &mut out)?,
     }
     Ok(out)
+}
+
+/// A key as an element or attribute name. JSON allows any key, XML does not:
+/// `<first name>` is an element `first` with a broken attribute.
+fn xml_name(key: &str) -> String {
+    let ok = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':');
+    let mut name: String = key.chars().map(|c| if ok(c) { c } else { '_' }).collect();
+    if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        name.insert(0, '_');
+    }
+    name
+}
+
+/// Escaped, and without the control characters XML 1.0 has no spelling for.
+fn xml_text(s: &str) -> String {
+    let s: String = s
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r' | '\u{7f}'..='\u{9f}'))
+        .collect();
+    quick_xml::escape::escape(s.as_str()).into_owned()
 }
 
 /// xml-js "compact" convention: `_attributes` becomes attributes, `_text` the
@@ -29,7 +54,8 @@ pub(crate) fn write_element(name: &str, value: &serde_json::Value, out: &mut Str
         }
         return Ok(());
     }
-    let esc = |s: &str| quick_xml::escape::escape(s).into_owned();
+    let esc = xml_text;
+    let name = &xml_name(name);
     let obj = match value {
         serde_json::Value::Object(o) => o,
         scalar => {
@@ -41,7 +67,7 @@ pub(crate) fn write_element(name: &str, value: &serde_json::Value, out: &mut Str
     let _ = write!(out, "<{name}");
     if let Some(serde_json::Value::Object(attrs)) = obj.get("_attributes") {
         for (k, v) in attrs {
-            let _ = write!(out, " {k}=\"{}\"", esc(&scalar_text(v)));
+            let _ = write!(out, " {}=\"{}\"", xml_name(k), esc(&scalar_text(v)));
         }
     }
     let mut body = String::new();
@@ -77,3 +103,19 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: json_to_xml,
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn the_result_is_a_document_a_parser_reads() {
+        let xml = |json| ok("json-to-xml", &[("input", json)]);
+        assert_eq!(
+            xml(r#"{"a b":1,"1x":[1,2],"@id":"\u0001q"}"#),
+            "<root><a_b>1</a_b><_1x>1</_1x><_1x>2</_1x><_id>q</_id></root>"
+        );
+        assert_eq!(xml(r#"{"a":[1,2]}"#), "<root><a>1</a><a>2</a></root>");
+        assert_eq!(xml(r#"{"a":{"b":1}}"#), "<a><b>1</b></a>");
+    }
+}

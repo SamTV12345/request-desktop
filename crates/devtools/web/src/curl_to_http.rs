@@ -16,11 +16,57 @@ use base64::engine::general_purpose::STANDARD;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write as _;
 
+/// What `cmd` does before the program sees its command line: `^` goes and the
+/// character behind it is a literal, a line break behind it goes as well.
+fn undo_cmd(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    while let Some(c) = chars.next() {
+        if c != '^' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\r') => {
+                // `^`, CR, LF is one break; what follows it is literal.
+                let mut rest = chars.clone();
+                if rest.next() == Some('\n') {
+                    chars = rest;
+                }
+            }
+            Some('\n') | None => {}
+            Some(other) => out.push(other),
+        }
+    }
+    out
+}
+
+/// The value of up to `max` hex digits, taken off the front.
+fn hex(chars: &mut std::iter::Peekable<std::str::Chars>, max: usize) -> Option<u32> {
+    let mut value = None;
+    for _ in 0..max {
+        let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) else {
+            break;
+        };
+        chars.next();
+        value = Some(value.unwrap_or(0) * 16 + d);
+    }
+    value
+}
+
 /// Split a command line into words the way a shell would.
 ///
 /// Deliberately not a shell: no expansion, no globbing, no pipelines. It only
 /// has to undo quoting, because everything inside a copied cURL is a literal.
 pub(crate) fn tokenize(input: &str) -> Result<Vec<String>> {
+    // "Copy as cURL (cmd)" escapes even its quotes: `curl ^"https://…^" ^`.
+    let undone;
+    let input = if input.contains("^\"") {
+        undone = undo_cmd(input);
+        &undone
+    } else {
+        input
+    };
     let mut out = Vec::new();
     let mut word = String::new();
     let mut has_word = false;
@@ -72,6 +118,26 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<String>> {
                             Some('n') => word.push('\n'),
                             Some('r') => word.push('\r'),
                             Some('t') => word.push('\t'),
+                            // Chrome writes `!` as `\u0021`, and an emoji as the
+                            // two halves of a surrogate pair.
+                            Some('u') => {
+                                let mut code = hex(&mut chars, 4).unwrap_or(0xFFFD);
+                                if (0xD800..0xDC00).contains(&code) {
+                                    let mut rest = chars.clone();
+                                    if rest.next() == Some('\\')
+                                        && rest.next() == Some('u')
+                                        && let Some(low @ 0xDC00..=0xDFFF) = hex(&mut rest, 4)
+                                    {
+                                        chars = rest;
+                                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                    }
+                                }
+                                word.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                            }
+                            Some('x') => {
+                                let code = hex(&mut chars, 2).unwrap_or(0xFFFD);
+                                word.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                            }
                             Some(other) => word.push(other),
                             None => break,
                         },
@@ -108,6 +174,8 @@ pub(crate) struct Request {
     pub(crate) data: Vec<String>,
     pub(crate) form: Vec<String>,
     pub(crate) query_only: bool,
+    pub(crate) query: Vec<String>,
+    pub(crate) upload: Option<String>,
     pub(crate) notes: Vec<String>,
 }
 
@@ -134,11 +202,82 @@ const TRANSPORT_FLAGS: &[(&str, &str)] = &[
     ("-i", "prints response headers"), ("--include", "prints response headers"),
     ("-f", "fails on HTTP errors"), ("--fail", "fails on HTTP errors"),
     ("-g", "globbing off"), ("--globoff", "globbing off"),
+    ("-S", "shows errors"), ("--show-error", "shows errors"),
+    ("-N", "output buffering off"), ("--no-buffer", "output buffering off"),
+    ("-4", "forces IPv4"), ("--ipv4", "forces IPv4"),
+    ("-6", "forces IPv6"), ("--ipv6", "forces IPv6"),
+    ("-#", "progress bar"), ("--progress-bar", "progress bar"),
+    ("-O", "names the output file"), ("--remote-name", "names the output file"),
+    ("-J", "names the output file"), ("--remote-header-name", "names the output file"),
     ("--http1.1", "forces HTTP/1.1"), ("--http2", "forces HTTP/2"), ("--http3", "forces HTTP/3"),
+];
+
+/// Flags without a place in the request whose value has to go with them. Miss one
+/// and its value is taken for the URL.
+#[rustfmt::skip]
+const DROPPED_WITH_VALUE: &[&str] = &[
+    "-o", "--output", "--output-dir", "-m", "--max-time", "--connect-timeout", "--retry",
+    "--retry-delay", "--retry-max-time", "--max-redirs", "-x", "--proxy", "--noproxy",
+    "-U", "--proxy-user", "--proxy-header", "--preproxy", "--socks5", "--socks5-hostname", "--socks4",
+    "--cacert", "--capath", "-E", "--cert", "--cert-type", "--key", "--key-type", "--pass",
+    "--pinnedpubkey", "--ciphers", "--tls13-ciphers", "--tls-max", "--resolve", "--connect-to",
+    "--dns-servers", "--interface", "--local-port", "--keepalive-time", "--limit-rate",
+    "-y", "--speed-time", "-Y", "--speed-limit", "-w", "--write-out", "-D", "--dump-header",
+    "-c", "--cookie-jar", "-K", "--config", "-C", "--continue-at", "-z", "--time-cond",
+    "--stderr", "--trace", "--trace-ascii", "--unix-socket", "--expect100-timeout",
+    "--aws-sigv4", "--parallel-max", "--create-file-mode", "--max-filesize", "--netrc-file",
+    "-P", "--ftp-port", "-Q", "--quote", "-t", "--telnet-option", "--proto", "--proto-default",
+    "--proto-redir", "--happy-eyeballs-timeout-ms", "--doh-url", "--etag-save", "--etag-compare",
+];
+
+/// Short flags that take a value, which may follow without a space.
+const SHORT_WITH_VALUE: &str = "XHdFuAeboTrmxUEyYwDcKCzPQt";
+
+/// `-sSLo out.txt` is `-s -S -L -o out.txt`, and `-XPUT` is `-X PUT`.
+fn split_short(tokens: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(tokens.len());
+    // The value of a flag is never one itself: `-d -1` sends a minus one.
+    let mut is_value = false;
+    for token in tokens {
+        let bundle = token.strip_prefix('-').filter(|t| !t.starts_with('-'));
+        let Some(bundle) = bundle.filter(|_| !is_value) else {
+            is_value = !is_value
+                && token.starts_with("--")
+                && (DROPPED_WITH_VALUE.contains(&token.as_str())
+                    || LONG_WITH_VALUE.contains(&token.as_str()));
+            out.push(token.clone());
+            continue;
+        };
+        if bundle.is_empty() {
+            out.push(token.clone());
+            continue;
+        }
+        for (at, c) in bundle.char_indices() {
+            out.push(format!("-{c}"));
+            if SHORT_WITH_VALUE.contains(c) {
+                let rest = &bundle[at + c.len_utf8()..];
+                is_value = rest.is_empty();
+                if !rest.is_empty() {
+                    out.push(rest.to_string());
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The long flags `parse_curl` reads a value for.
+#[rustfmt::skip]
+const LONG_WITH_VALUE: &[&str] = &[
+    "--request", "--header", "--data", "--data-raw", "--data-binary", "--data-ascii",
+    "--data-urlencode", "--json", "--form", "--form-string", "--user", "--user-agent",
+    "--referer", "--cookie", "--url", "--oauth2-bearer", "--range", "--upload-file", "--url-query",
 ];
 
 pub(crate) fn parse_curl(tokens: &[String]) -> Result<Request> {
     let mut r = Request::default();
+    let tokens = split_short(tokens);
     let mut it = tokens.iter().peekable();
     if it.peek().is_some_and(|t| t.ends_with("curl")) {
         it.next();
@@ -208,16 +347,26 @@ pub(crate) fn parse_curl(tokens: &[String]) -> Result<Request> {
             }
             "--compressed" => r.header("Accept-Encoding", "gzip, deflate, br"),
             "--url" => r.url = value(&mut it)?,
-            "-o" | "--output" | "-O" | "--remote-name" | "--max-time" | "-m"
-            | "--connect-timeout" | "--retry" | "--proxy" | "-x" | "--cacert" | "--cert"
-            | "--key" | "--resolve" => {
-                let v = if flag == "-O" || flag == "--remote-name" {
-                    String::new()
-                } else {
-                    value(&mut it)?
-                };
-                r.notes
-                    .push(format!("dropped `{flag} {v}`").trim_end().into());
+            "--oauth2-bearer" => {
+                let v = value(&mut it)?;
+                r.header("Authorization", format!("Bearer {v}"));
+            }
+            "-r" | "--range" => {
+                let v = value(&mut it)?;
+                r.header("Range", format!("bytes={v}"));
+            }
+            "-T" | "--upload-file" => {
+                let path = value(&mut it)?;
+                r.method.get_or_insert_with(|| "PUT".into());
+                r.upload = Some(path);
+            }
+            "--url-query" => {
+                let v = value(&mut it)?;
+                r.query.push(v);
+            }
+            dropped if DROPPED_WITH_VALUE.contains(&dropped) => {
+                let v = value(&mut it)?;
+                r.notes.push(format!("dropped `{flag} {v}`"));
             }
             other => {
                 if let Some((_, what)) = TRANSPORT_FLAGS.iter().find(|(f, _)| *f == other) {
@@ -244,10 +393,14 @@ pub(crate) fn parse_curl(tokens: &[String]) -> Result<Request> {
 
 /// `-G` means "send the data as a query string" even though `-d` was used.
 fn fold_query(r: &mut Request) {
-    if !r.query_only || r.data.is_empty() {
+    let mut parts = std::mem::take(&mut r.query);
+    if r.query_only {
+        parts.append(&mut r.data);
+    }
+    if parts.is_empty() {
         return;
     }
-    let joined = std::mem::take(&mut r.data).join("&");
+    let joined = parts.join("&");
     let sep = if r.url.contains('?') { '&' } else { '?' };
     r.url = format!("{}{sep}{joined}", r.url);
 }
@@ -302,6 +455,10 @@ fn render(r: &Request) -> String {
             }
         }
         let _ = writeln!(out, "--{BOUNDARY}--");
+        return out;
+    }
+    if let Some(path) = &r.upload {
+        let _ = write!(out, "\n< {path}\n");
         return out;
     }
     if body.is_empty() {
@@ -471,5 +628,37 @@ mod tests {
             ok("curl-to-http", &[("curl", "curl example.com/x")])
                 .contains("GET https://example.com/x")
         );
+    }
+
+    #[test]
+    fn bundled_short_flags() {
+        let out = ok(
+            "curl-to-http",
+            &[(
+                "curl",
+                "curl -sSLo out.txt -XPUT -HA:b -d -1 -w '%{http_code}' --limit-rate 1M https://x.de",
+            )],
+        );
+        assert!(out.contains("PUT https://x.de\nA: b\n"), "{out}");
+        assert!(out.contains("\n\n-1\n"), "{out}");
+    }
+
+    #[test]
+    fn chrome_escapes_for_bash_and_cmd() {
+        let out = ok(
+            "curl-to-http",
+            &[(
+                "curl",
+                r"curl $'https://x.de/a\u0021' -H $'A: \ud83d\ude00'",
+            )],
+        );
+        assert!(out.contains("GET https://x.de/a!\nA: 😀\n"), "{out}");
+        let cmd = "curl ^\"https://x.de/?a=1^&b=^%^7B^\" ^\r\n  -H ^\"s: ^\\^\"x^\\^\"^\" ^\r\n  --data-raw ^\"a^\n\nb^\"";
+        let out = ok("curl-to-http", &[("curl", cmd)]);
+        assert!(
+            out.contains("POST https://x.de/?a=1&b=%7B\ns: \"x\"\n"),
+            "{out}"
+        );
+        assert!(out.contains("\n\na\nb\n"), "{out}");
     }
 }

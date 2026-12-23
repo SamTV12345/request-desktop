@@ -25,12 +25,12 @@ fn utf16_units(c: char) -> Vec<u16> {
 fn escape_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)&#(\d+);|&#x([0-9a-f]+);|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})")
+        regex::Regex::new(r"(?i)&#(\d+);|&#x([0-9a-f]+);|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})|\bU\+([0-9a-f]{4,6})\b")
             .expect("static regex")
     })
 }
 
-/// Decode all four notations, re-joining surrogate pairs as they come.
+/// Decode all of them, re-joining surrogate pairs as they come.
 ///
 /// A value that is not a character (a lone surrogate, or a number past
 /// `0x10FFFF`) is dropped rather than reported, which is what the original
@@ -48,7 +48,7 @@ fn decode_unicode(input: &str) -> String {
         let value = if let Some(d) = m.get(1) {
             d.as_str().parse::<u32>().ok()
         } else {
-            let hex = m.get(2).or_else(|| m.get(3)).or_else(|| m.get(4));
+            let hex = (2..=5).find_map(|i| m.get(i));
             hex.and_then(|h| u32::from_str_radix(h.as_str(), 16).ok())
         };
         let Some(value) = value else {
@@ -259,4 +259,10 @@ mod tests {
     }
 
     // ── integer-base-converter (vectors from the model test) ────────────
+
+    #[test]
+    fn code_points_as_the_standard_writes_them() {
+        let out = ok("text-to-unicode", &[("unicode", "U+1F600 u+00e4 EU+2024")]);
+        assert!(out.ends_with("😀 ä EU+2024"), "{out}");
+    }
 }

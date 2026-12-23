@@ -34,6 +34,7 @@ fn replace_ci(hay: &str, needle: &str, with: &str) -> String {
 /// half the chat clients out there.
 pub(crate) fn defang(input: &str) -> String {
     let out = replace_ci(input, "http", "hxxp");
+    let out = replace_ci(&out, "ftp://", "fxp://");
     out.replace('.', "[.]").replace('@', "[at]")
 }
 
@@ -45,10 +46,16 @@ pub(crate) fn refang(input: &str) -> String {
         ("[://]", "://"),
         ("[.]", "."),
         ("(.)", "."),
+        ("{.}", "."),
         ("[dot]", "."),
+        ("(dot)", "."),
+        ("{dot}", "."),
         ("[:]", ":"),
         ("[at]", "@"),
+        ("(at)", "@"),
+        ("{at}", "@"),
         ("[@]", "@"),
+        ("fxp://", "ftp://"),
         // Longest first: `hxxp` alone would leave the `s` of `HXXPS` stranded
         // in whatever case the feed used.
         ("hxxps", "https"),
@@ -127,5 +134,14 @@ mod tests {
         assert_eq!(refang("HXXPS[://]a[.]b"), "https://a.b");
         // Nothing to do is not an error, just a passthrough.
         assert_eq!(defang("plain text"), "plain text");
+    }
+
+    #[test]
+    fn other_spellings_come_back_too() {
+        assert_eq!(
+            refang("fxp://a(dot)b{.}c me(at)x[dot]de"),
+            "ftp://a.b.c me@x.de"
+        );
+        assert_eq!(refang(&defang("ftp://x.y")), "ftp://x.y");
     }
 }

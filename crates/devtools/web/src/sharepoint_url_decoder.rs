@@ -85,7 +85,10 @@ fn sharepoint_url_decoder(a: &Args) -> Result<String> {
             continue;
         }
         let decoded = decode_until_stable(value);
-        let _ = writeln!(parts, "{key}: {decoded}");
+        // `file=` gets its line below, together with the guessed one.
+        if !key.eq_ignore_ascii_case("file") {
+            let _ = writeln!(parts, "{key}: {decoded}");
+        }
         // A path ending in an extension is the document the link points at.
         let last = decoded.rsplit('/').next().unwrap_or_default();
         if file.is_none() && last.contains('.') {

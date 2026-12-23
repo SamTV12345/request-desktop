@@ -13,7 +13,18 @@ pub(crate) fn text_to_nato(text: &str) -> String {
     text.chars()
         .map(|c| {
             let lower = c.to_ascii_lowercase();
-            if lower.is_ascii_lowercase() {
+            // Spelled out as they are in German radio traffic; the alphabet
+            // itself has no word for them.
+            let pair = match c {
+                'ä' | 'Ä' => Some((0, 4)),
+                'ö' | 'Ö' => Some((14, 4)),
+                'ü' | 'Ü' => Some((20, 4)),
+                'ß' | 'ẞ' => Some((18, 18)),
+                _ => None,
+            };
+            if let Some((first, second)) = pair {
+                format!("{} {}", NATO[first], NATO[second])
+            } else if lower.is_ascii_lowercase() {
                 NATO[(lower as u8 - b'a') as usize].to_string()
             } else {
                 c.to_string()
@@ -52,5 +63,10 @@ mod tests {
         assert_eq!(text_to_nato("a1"), "Alpha 1");
         assert_eq!(text_to_nato(""), "");
         assert!(run("text-to-nato-alphabet", &[]).is_err());
+    }
+
+    #[test]
+    fn umlauts_are_spelled_out() {
+        assert_eq!(text_to_nato("Äß"), "Alpha Echo Sierra Sierra");
     }
 }

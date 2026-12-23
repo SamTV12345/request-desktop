@@ -46,7 +46,14 @@ pub(crate) fn bcrypt_compare(a: &Args) -> Result<String> {
 pub(crate) fn run_bcrypt(a: &Args) -> Result<String> {
     Ok(format!(
         "{}\n\n{}\n",
-        crate::section("Hash", bcrypt_hash(a)),
+        crate::section(
+            "Hash",
+            bcrypt_hash(a).map(|hash| if s(a, "text", "").len() > 72 {
+                format!("{hash}\n(bcrypt reads only the first 72 bytes, the rest of this text does not count)")
+            } else {
+                hash
+            })
+        ),
         crate::section("Compare string with hash", bcrypt_compare(a))
     ))
 }

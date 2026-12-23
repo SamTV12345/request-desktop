@@ -26,6 +26,35 @@ fn line_breaks(text: &str, style: &str) -> Result<String> {
     })
 }
 
+/// `$1`, `${1}`, `$name`, `$&` and `$$` as an editor reads them. The crate's own
+/// expansion takes the longest name it can, so `$1_new` asks for a group called
+/// `1_new` and silently inserts nothing.
+fn expand(template: &str, caps: &fancy_regex::Captures<str>) -> String {
+    static REF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = REF.get_or_init(|| {
+        regex::Regex::new(r"\$(?:(\$)|(&)|(\d{1,2})|\{(\w+)\}|([A-Za-z_]\w*))")
+            .expect("static regex")
+    });
+    re.replace_all(template, |r: &regex::Captures| {
+        if r.get(1).is_some() {
+            return "$".to_string();
+        }
+        let group = |name: &str| match name.parse::<usize>() {
+            Ok(i) if i < caps.len() => Some(caps.get(i).map_or("", |m| m.as_str())),
+            Ok(_) => None,
+            Err(_) => caps.name(name).map(|m| m.as_str()),
+        };
+        let name = r
+            .get(3)
+            .or_else(|| r.get(4))
+            .or_else(|| r.get(5))
+            .map_or("0", |m| m.as_str());
+        // A reference to nothing stays as typed: a price is `$5` too.
+        group(name).unwrap_or(&r[0]).to_string()
+    })
+    .into_owned()
+}
+
 fn replace(a: &Args) -> Result<String> {
     let input = s(a, "input", "");
     if input.is_empty() {
@@ -43,28 +72,29 @@ fn replace(a: &Args) -> Result<String> {
         } else {
             format!("(?i){find}")
         };
-        let re = regex::Regex::new(&pattern).context("that is not a valid regular expression")?;
-        replacements = re.find_iter(input).count();
-        // `$1` in the replacement is the usual capture reference.
-        re.replace_all(input, with).into_owned()
+        let re =
+            fancy_regex::Regex::new(&pattern).context("that is not a valid regular expression")?;
+        re.try_replacen(input, 0, |caps: &fancy_regex::Captures<str>| {
+            replacements += 1;
+            expand(with, caps)
+        })
+        .context("the search was given up")?
+        .into_owned()
     } else if b(a, "caseSensitive", true) {
         replacements = input.matches(find).count();
         input.replace(find, with)
     } else {
-        // Case-insensitive plain text: walk the lowered haystack, cut the real
-        // one, so the untouched parts keep their original casing.
-        let (hay, needle) = (input.to_lowercase(), find.to_lowercase());
-        let mut out = String::with_capacity(input.len());
-        let mut at = 0;
-        while let Some(hit) = hay[at..].find(&needle) {
-            let start = at + hit;
-            out.push_str(&input[at..start]);
-            out.push_str(with);
-            at = start + needle.len();
+        // Not by lowering both sides: `İ` grows when lowered, and every position
+        // behind it would then point at the wrong place in the original.
+        let re = regex::RegexBuilder::new(&regex::escape(find))
+            .case_insensitive(true)
+            .build()
+            .context("that search text is too long")?;
+        re.replace_all(input, |_: &regex::Captures| {
             replacements += 1;
-        }
-        out.push_str(&input[at..]);
-        out
+            with.to_string()
+        })
+        .into_owned()
     };
 
     let text = line_breaks(&replaced, s(a, "lineBreaks", "Keep"))?;
@@ -196,5 +226,37 @@ mod tests {
         );
         assert!(stripped.contains("a\nb"), "{stripped:?}");
         assert!(run("smart-text-replacer", &[]).is_err());
+    }
+
+    #[test]
+    fn references_end_where_the_number_ends() {
+        let out = |find, with| {
+            ok(
+                "smart-text-replacer",
+                &[
+                    ("input", "ab"),
+                    ("find", find),
+                    ("replace", with),
+                    ("regex", "true"),
+                ],
+            )
+        };
+        assert!(out("(a)(b)", "$2_$1x$$ $9 $&").starts_with("Result:\nb_ax$ $9 ab\n"));
+        assert!(out("(?<n>a)b", "${n}$n").starts_with("Result:\naa\n"));
+        assert!(out("(?<=a)b", "-").starts_with("Result:\na-\n"));
+    }
+
+    #[test]
+    fn ignoring_case_survives_letters_that_grow() {
+        let out = ok(
+            "smart-text-replacer",
+            &[
+                ("input", "İx X"),
+                ("find", "x"),
+                ("replace", "$1"),
+                ("caseSensitive", "false"),
+            ],
+        );
+        assert!(out.starts_with("Result:\nİ$1 $1\n"), "{out}");
     }
 }

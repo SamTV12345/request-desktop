@@ -67,13 +67,22 @@ pub(crate) fn luhn_checker(a: &Args) -> Result<String> {
             continue;
         }
         let digits: Vec<u8> = cleaned.bytes().map(|b| b - b'0').collect();
-        let (valid, _) = luhn(&digits);
-        let (_, next) = luhn(&digits);
+        let (valid, next) = luhn(&digits);
+        let count = match digits.len() {
+            1 => "1 digit".to_string(),
+            n => format!("{n} digits"),
+        };
+        // Two different questions: what the last digit should have been, and
+        // which one to append to a number that has no check digit yet.
+        let verdict = if valid {
+            "valid".to_string()
+        } else {
+            let (_, last) = luhn(&digits[..digits.len() - 1]);
+            format!("INVALID, the last digit would have to be {last}")
+        };
         let _ = writeln!(
             out,
-            "{entry}: {} — {} digits, append {next} to make {cleaned} check out",
-            if valid { "valid" } else { "INVALID" },
-            digits.len()
+            "{entry}: {verdict} — {count}; without a check digit yet, append {next}"
         );
     }
     Ok(out)
@@ -89,3 +98,21 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: luhn_checker,
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn names_the_digit_that_would_be_right() {
+        let out = run(
+            "luhn-checker",
+            &[("numbers", "4111 1111 1111 1112\n7992739871")],
+        );
+        assert!(
+            out.contains("1112: INVALID, the last digit would have to be 1 "),
+            "{out}"
+        );
+        assert!(out.contains("append 3\n"), "{out}");
+    }
+}

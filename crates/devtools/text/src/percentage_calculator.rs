@@ -16,7 +16,8 @@ pub(crate) fn percent_ratio(x: f64, y: f64) -> f64 {
 }
 
 pub(crate) fn percent_change(from: f64, to: f64) -> f64 {
-    (to - from) / from * 100.0
+    // Over the size of the start value: from -50 to 25 is a rise, not -150 %.
+    (to - from) / from.abs() * 100.0
 }
 
 /// it-tools renders `''` for a NaN/Infinity result; a form that only speaks text
@@ -132,5 +133,11 @@ mod tests {
             .unwrap()
             .contains("is not a number")
         );
+    }
+
+    #[test]
+    fn a_rise_from_below_zero_is_a_rise() {
+        assert_eq!(percent_change(-50.0, 25.0), 150.0);
+        assert_eq!(percent_change(50.0, 25.0), -50.0);
     }
 }

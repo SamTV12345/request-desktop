@@ -298,9 +298,10 @@ mod tests {
 
     #[test]
     fn regex_tester_vectors() {
-        assert_eq!(regex_matches("", "", "").unwrap(), vec![]);
-        assert_eq!(regex_matches(".*", "", "").unwrap(), vec![]);
-        assert_eq!(regex_matches("", "aaa", "").unwrap(), vec![]);
+        assert_eq!(regex_matches("a", "", "").unwrap(), vec![]);
+        // An empty match is a match, unlike in it-tools.
+        assert_eq!(regex_matches(".*", "", "").unwrap().len(), 1);
+        assert_eq!(regex_matches("", "aaa", "").unwrap().len(), 1);
 
         let m = regex_matches("a", "baaa", "").unwrap();
         assert_eq!(m.len(), 1);

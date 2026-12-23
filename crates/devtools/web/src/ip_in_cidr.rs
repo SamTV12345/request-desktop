@@ -1,7 +1,7 @@
 //! `ip-in-cidr` — it-tools PR #993.
 
 use crate::*;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use ipnet::IpNet;
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -13,17 +13,30 @@ fn ip_in_cidr(a: &Args) -> Result<String> {
     let ip: IpAddr = raw
         .parse()
         .with_context(|| format!("not an IP address: {raw:?}"))?;
-    let mut hits = 0;
+    // `::ffff:10.0.0.1` is how a dual-stack server logs 10.0.0.1.
+    let ip = ip.to_canonical();
+    let (mut hits, mut read) = (0, 0);
     let mut out = String::new();
     for line in lines(s(a, "cidrs", DEFAULT_NETS)) {
-        let net: IpNet = line
-            .parse()
-            .with_context(|| format!("not a CIDR block: {line:?}"))?;
+        // One broken line must not take the answer for the others with it, and a
+        // single address is a network of one.
+        let Some(net) = line
+            .parse::<IpNet>()
+            .ok()
+            .or_else(|| line.parse::<IpAddr>().ok().map(IpNet::from))
+        else {
+            let _ = writeln!(out, "  ? {line} (not a CIDR block)");
+            continue;
+        };
+        read += 1;
         // A different family is a clean "no", not an error: pasting a mixed
         // list of networks is the normal case.
         let inside = net.contains(&ip);
         hits += usize::from(inside);
         let _ = writeln!(out, "{} {net}", if inside { "yes" } else { " no" });
+    }
+    if read == 0 {
+        bail!("none of these lines is a CIDR block; write them like 10.0.0.0/8");
     }
     Ok(format!("{ip} is in {hits} of the listed networks\n\n{out}"))
 }
@@ -68,5 +81,18 @@ mod tests {
         );
         assert!(run("ip-in-cidr", &[("ip", "999.1.1.1")]).is_err());
         assert!(run("ip-in-cidr", &[("cidrs", "10.0.0.0/33")]).is_err());
+    }
+
+    #[test]
+    fn a_broken_line_does_not_hide_the_others() {
+        let out = ok(
+            "ip-in-cidr",
+            &[
+                ("ip", "::ffff:10.0.0.1"),
+                ("cidrs", "foo\n10.0.0.0/8\n10.0.0.1"),
+            ],
+        );
+        assert!(out.starts_with("10.0.0.1 is in 2 of"), "{out}");
+        assert!(out.contains("? foo"), "{out}");
     }
 }

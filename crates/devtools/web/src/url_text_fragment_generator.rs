@@ -56,13 +56,15 @@ fn build(url: &str, quote: &str) -> Result<String> {
     } else {
         enc(&words)
     };
-    // Any fragment already on the URL is replaced: two `#` are not a URL.
-    let (base, query, _) = split_url_parts(url.trim());
+    // An anchor stays, it is where the page scrolls without the quote; an older
+    // text directive behind it goes.
+    let (base, query, fragment) = split_url_parts(url.trim());
+    let anchor = fragment.split(":~:").next().unwrap_or_default();
     let mut out = base.to_string();
     if !query.is_empty() {
         let _ = write!(out, "?{query}");
     }
-    let _ = write!(out, "#:~:text={directive}");
+    let _ = write!(out, "#{anchor}:~:text={directive}");
     Ok(out)
 }
 
@@ -106,7 +108,9 @@ fn explain(directive: &str, out: &mut String) {
 fn resolve(url: &str) -> Result<String> {
     let fragment = url
         .trim()
-        .split_once("#:~:")
+        .split_once('#')
+        // An ordinary anchor may stand in front: `#top:~:text=…`.
+        .and_then(|(_, fragment)| fragment.split_once(":~:"))
         .context("no `#:~:text=` fragment in that URL")?
         .1;
     let mut out = String::new();
@@ -197,13 +201,19 @@ mod tests {
     fn the_structural_characters_are_encoded_and_the_query_survives() {
         let out = ok(
             "url-text-fragment-generator",
-            &[("url", "https://x.test/p?v=2#old"), ("quote", "a-b, c & d")],
+            &[
+                ("url", "https://x.test/p?v=2#old:~:text=gone"),
+                ("quote", "a-b, c & d"),
+            ],
         );
         assert!(
-            out.contains("https://x.test/p?v=2#:~:text=a%2Db%2C%20c%20%26%20d"),
+            out.contains("https://x.test/p?v=2#old:~:text=a%2Db%2C%20c%20%26%20d"),
             "{out}"
         );
-        assert!(!out.contains("#old"), "the old fragment is replaced: {out}");
+        assert!(
+            !out.contains("gone"),
+            "the old directive is replaced: {out}"
+        );
     }
 
     #[test]
@@ -235,5 +245,19 @@ mod tests {
         );
         assert!(out.contains("paste the sentence"), "{out}");
         assert!(out.contains("starts: Every deploy is reversible"), "{out}");
+    }
+
+    #[test]
+    fn an_anchor_stays_in_front() {
+        let out = ok(
+            "url-text-fragment-generator",
+            &[
+                ("url", "https://x.de/a#top:~:text=old"),
+                ("quote", "new"),
+                ("fragment_url", "https://x.de/a#top:~:text=z"),
+            ],
+        );
+        assert!(out.contains("https://x.de/a#top:~:text=new\n"), "{out}");
+        assert!(out.contains("starts: z"), "{out}");
     }
 }

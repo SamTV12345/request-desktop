@@ -3,7 +3,7 @@
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool};
 
-use regex::Regex;
+use fancy_regex::RegexBuilder;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Capture {
@@ -17,10 +17,10 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
-    pub(crate) fn hit(name: impl Into<String>, m: regex::Match<'_>) -> Self {
+    pub(crate) fn hit(name: impl Into<String>, m: fancy_regex::Match<'_>, chars: &[usize]) -> Self {
         Self {
             name: name.into(),
-            at: Some((m.as_str().to_string(), m.start(), m.end())),
+            at: Some((m.as_str().to_string(), chars[m.start()], chars[m.end()])),
         }
     }
     pub(crate) fn absent(name: impl Into<String>) -> Self {
@@ -39,8 +39,32 @@ pub(crate) struct RegexMatch {
     pub(crate) groups: Vec<Capture>,
 }
 
-/// ponytail: offsets are UTF-8 byte offsets, it-tools reports UTF-16 units.
-/// Identical for ASCII; revisit if the UI highlights non-ASCII matches.
+/// Positions are counted in characters: a byte offset is off by one for every
+/// umlaut before the match, and nobody can check that by eye.
+///
+/// One entry per byte plus the end, so a long text with many matches is counted
+/// once and not once per match.
+fn char_positions(text: &str) -> Vec<usize> {
+    let mut at = 0;
+    let mut out: Vec<usize> = text
+        .bytes()
+        .map(|b| {
+            // A continuation byte belongs to the character already counted.
+            at += usize::from(b & 0xC0 != 0x80);
+            at - 1
+        })
+        .collect();
+    out.push(at);
+    out
+}
+
+/// Enough for any pattern worth testing by hand, and few enough that a pattern
+/// matching the empty string everywhere does not bury the window.
+const MAX_MATCHES: usize = 10_000;
+
+/// `fancy_regex` rather than `regex`, for look-around and back-references: the
+/// regex memo next door explains both. Its step limit turns a pattern that
+/// backtracks without end into an error instead of a frozen window.
 pub(crate) fn regex_matches(
     pattern: &str,
     text: &str,
@@ -48,23 +72,25 @@ pub(crate) fn regex_matches(
 ) -> anyhow::Result<Vec<RegexMatch>> {
     // `g`/`d`/`y`/`u` are JS-only concerns: the Rust engine is always global,
     // always reports indices and is always Unicode-aware.
-    let inline: String = flags.chars().filter(|c| "imsxU".contains(*c)).collect();
-    let full = if inline.is_empty() {
-        pattern.to_string()
-    } else {
-        format!("(?{inline}){pattern}")
-    };
-    let re = Regex::new(&full).map_err(|e| anyhow::anyhow!("invalid regex: {e}"))?;
+    // Not as a `(?i)` in front of the pattern: an error would then point four
+    // characters too far to the right.
+    let re = RegexBuilder::new(pattern)
+        .case_insensitive(flags.contains('i'))
+        .multi_line(flags.contains('m'))
+        .dot_matches_new_line(flags.contains('s'))
+        .build()
+        .map_err(|e| anyhow::anyhow!("invalid regex: {e}"))?;
 
     let names: Vec<Option<String>> = re.capture_names().map(|n| n.map(str::to_string)).collect();
     // Without JS's `g` flag `exec` never advances, so it-tools reports one match.
     let global = flags.contains('g');
+    let chars = char_positions(text);
     let mut out = Vec::new();
-    for caps in re.captures_iter(text) {
+    for caps in re.captures_iter(text).take(MAX_MATCHES) {
+        let caps = caps.map_err(|e| anyhow::anyhow!("the search was given up: {e}"))?;
+        // Empty matches count: `x*` finds one in front of every other letter, and
+        // so does a pattern that is only a look-ahead.
         let whole = caps.get(0).expect("group 0 always matches");
-        if whole.as_str().is_empty() {
-            break; // it-tools bails on zero-length matches to avoid looping
-        }
         let mut captures = Vec::new();
         let mut groups = Vec::new();
         // Every declared group gets a row, participating or not: the row is the
@@ -73,18 +99,18 @@ pub(crate) fn regex_matches(
         for (i, name) in names.iter().enumerate().skip(1) {
             let m = caps.get(i);
             captures.push(match m {
-                Some(m) => Capture::hit(i.to_string(), m),
+                Some(m) => Capture::hit(i.to_string(), m, &chars),
                 None => Capture::absent(i.to_string()),
             });
             if let Some(n) = name {
                 groups.push(match m {
-                    Some(m) => Capture::hit(n.clone(), m),
+                    Some(m) => Capture::hit(n.clone(), m, &chars),
                     None => Capture::absent(n.clone()),
                 });
             }
         }
         out.push(RegexMatch {
-            index: whole.start(),
+            index: chars[whole.start()],
             value: whole.as_str().to_string(),
             captures,
             groups,
@@ -209,5 +235,28 @@ mod tests {
         // still say "group 1" and "group 2".
         assert!(out.contains("group 1: \"a\" [0..1]"), "{out}");
         assert!(out.contains("group 1: (did not participate)"), "{out}");
+    }
+
+    #[test]
+    fn empty_matches_count_and_positions_are_characters() {
+        let at = |re, text| -> Vec<usize> {
+            regex_matches(re, text, "g")
+                .unwrap()
+                .iter()
+                .map(|m| m.index)
+                .collect()
+        };
+        // Stopping at the first empty match hid the real one behind it.
+        assert_eq!(at("x*", "aaxx"), [0, 1, 2]);
+        assert_eq!(at("(?=b)", "ab"), [1]);
+        assert_eq!(at("ß", "äüß"), [2]);
+        assert_eq!(at("(?<=€)\\d+", "$7 €42"), [4]);
+        assert_eq!(at("(\\w)\\1", "aabbc"), [0, 2]);
+    }
+
+    #[test]
+    fn a_pattern_without_end_is_given_up() {
+        let e = regex_matches("(x+x+)+(?=y)\\1", &"x".repeat(40), "g").unwrap_err();
+        assert!(e.to_string().contains("given up"), "{e}");
     }
 }

@@ -133,7 +133,9 @@ impl Note {
         if let Some(icon) = icon {
             row = row.child(icon_tinted(icon, text::SMALL, ink));
         }
-        row.child(self.message)
+        // Without the wrapper the text is as wide as its one line and runs out of
+        // the pane.
+        row.child(div().flex_1().min_w_0().child(self.message))
     }
 }
 

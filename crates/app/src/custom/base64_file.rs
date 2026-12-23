@@ -88,6 +88,13 @@ fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
             acc &= (1 << bits) - 1;
         }
     }
+    // Four characters make three bytes, so one alone at the end is half a byte:
+    // the text was cut off while copying.
+    if bits == 6 {
+        return Err(
+            "invalid base64: the text ends in the middle of a byte, part of it is missing".into(),
+        );
+    }
     if out.is_empty() {
         return Err("nothing to decode — paste base64 above".into());
     }
@@ -142,8 +149,11 @@ fn human_size(bytes: u64) -> String {
 }
 
 /// Name to suggest in the save dialog, derived from the pasted URI's mime type.
-fn suggested_name(input: &str) -> String {
-    let ext = mime_of_data_uri(input).and_then(ext_for_mime);
+fn suggested_name(input: &str, bytes: &[u8]) -> String {
+    // Bare base64 names no type, but an image says what it is in its first bytes.
+    let ext = mime_of_data_uri(input)
+        .and_then(ext_for_mime)
+        .or_else(|| ext_for_mime(sniff_image_format(bytes)?.mime_type()));
     match ext {
         Some(ext) => format!("file.{ext}"),
         None => "file.bin".to_string(),
@@ -494,7 +504,7 @@ impl Pane {
                 return;
             }
         };
-        let name = suggested_name(&input);
+        let name = suggested_name(&input, &bytes);
         let rx = cx.prompt_for_new_path(&default_directory(), Some(&name));
         self.busy = true;
         self.status = i18n::text(cx, "base64-dialog").into();
@@ -850,11 +860,19 @@ mod tests {
         );
 
         assert_eq!(
-            suggested_name(&data_uri("application/pdf", b"x")),
+            suggested_name(&data_uri("application/pdf", b"x"), b"x"),
             "file.pdf"
         );
-        assert_eq!(suggested_name("aGVsbG8="), "file.bin");
-        assert_eq!(suggested_name(&data_uri("weird/thing", b"x")), "file.bin");
+        assert_eq!(suggested_name("aGVsbG8=", b"hello"), "file.bin");
+        assert_eq!(
+            suggested_name(&data_uri("weird/thing", b"x"), b"x"),
+            "file.bin"
+        );
+        assert_eq!(
+            suggested_name("iVBORw0KGgo=", b"\x89PNG\r\n\x1a\n"),
+            "file.png"
+        );
+        assert!(b64_decode("aGVsb").is_err());
     }
 
     #[test]

@@ -34,6 +34,8 @@ use rp_ui::tokens::{control, radius, size, space, text};
 enum Verdict {
     /// Nothing to compare yet.
     Idle,
+    /// The comparison is running; at cost 15 it takes seconds.
+    Checking,
     Matches,
     Differs,
     Malformed,
@@ -57,6 +59,10 @@ fn compare(candidate: &str, hash: &str) -> Verdict {
 
 /// How many rounds the field is asking for. Empty or nonsense reads as the
 /// bcryptjs default rather than refusing to hash at all.
+fn is_cut(text: &str) -> bool {
+    text.len() > 72
+}
+
 fn rounds_of(field: &str) -> i64 {
     field.trim().parse().unwrap_or(10)
 }
@@ -69,6 +75,11 @@ pub struct Pane {
     hash: Result<String, String>,
     candidate: Entity<TextInput>,
     against: Entity<TextInput>,
+    /// What the two compare fields held when `verdict` was asked for. An input
+    /// also notifies for a blinking cursor, and that is no new question.
+    asked: (String, String),
+    verdict: Verdict,
+    hashing: bool,
     status: SharedString,
     failed: bool,
 }
@@ -87,7 +98,8 @@ impl Pane {
         // deterministic and reads its cost from the hash, so it is honest to run
         // live. The hash deliberately does not.
         for input in [&candidate, &against] {
-            cx.observe(input, |_, _, cx| cx.notify()).detach();
+            cx.observe(input, |this, _, cx| this.compare_now(cx))
+                .detach();
         }
         Self {
             text,
@@ -95,6 +107,9 @@ impl Pane {
             hash: Err(String::new()),
             candidate,
             against,
+            asked: Default::default(),
+            verdict: Verdict::Idle,
+            hashing: false,
             status: i18n::text(cx, "press-hash-status").into(),
             failed: false,
         }
@@ -103,9 +118,30 @@ impl Pane {
     fn hash_now(&mut self, cx: &mut Context<Self>) {
         let text = self.text.read(cx).text().to_string();
         let rounds = rounds_of(self.rounds.read(cx).text());
-        // Cost 15 is already ~10 seconds; anything the rule allows is quick
-        // enough to run inline, and anything slower it refuses outright.
-        match bcrypt_hash_with_rounds(&text, rounds) {
+        self.hashing = true;
+        self.status = i18n::text(cx, "bcrypt-hashing").into();
+        self.failed = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let cut = is_cut(&text);
+            let hash = cx
+                .background_spawn(async move { bcrypt_hash_with_rounds(&text, rounds) })
+                .await;
+            this.update(cx, |this, cx| this.hashed(hash, rounds, cut, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn hashed(
+        &mut self,
+        hash: anyhow::Result<String>,
+        rounds: i64,
+        cut: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.hashing = false;
+        match hash {
             Ok(hash) => {
                 self.hash = Ok(hash);
                 self.status = i18n::text_args(
@@ -114,7 +150,11 @@ impl Pane {
                     &[("rounds", &rounds.clamp(4, 31).to_string())],
                 )
                 .into();
-                self.failed = false;
+                if cut {
+                    self.status =
+                        format!("{} {}", self.status, i18n::text(cx, "bcrypt-cut")).into();
+                }
+                self.failed = cut;
             }
             Err(e) => {
                 let e = format!("{e:#}");
@@ -124,6 +164,54 @@ impl Pane {
             }
         }
         cx.notify();
+    }
+
+    /// Compare off the main thread, and only when one of the fields changed.
+    ///
+    /// This used to run in `render`: with an everyday cost-12 hash every blink of
+    /// the cursor stood still for a quarter of a second.
+    fn compare_now(&mut self, cx: &mut Context<Self>) {
+        let now = (
+            self.candidate.read(cx).text().to_string(),
+            self.against.read(cx).text().to_string(),
+        );
+        if now == self.asked {
+            return;
+        }
+        self.asked = now.clone();
+        self.verdict = if now.1.trim().is_empty() {
+            Verdict::Idle
+        } else {
+            Verdict::Checking
+        };
+        cx.notify();
+        if self.verdict == Verdict::Idle {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            // Typing on makes this answer stale; do not even start on it.
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            let current = this.read_with(cx, |this, _| this.asked == now);
+            if !current.unwrap_or(false) {
+                return;
+            }
+            let (now, verdict) = cx
+                .background_spawn(async move {
+                    let verdict = compare(&now.0, &now.1);
+                    (now, verdict)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.asked == now {
+                    this.verdict = verdict;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn copy_hash(&mut self, cx: &mut Context<Self>) {
@@ -161,6 +249,12 @@ impl Pane {
 fn badge(t: Theme, verdict: &Verdict, cx: &gpui::App) -> gpui::Div {
     let (label, icon, ink, bg) = match verdict {
         Verdict::Idle => ("waiting-hash", "clock", t.text_muted(), t.tag_neutral().0),
+        Verdict::Checking => (
+            "bcrypt-checking",
+            "clock",
+            t.text_muted(),
+            t.tag_neutral().0,
+        ),
         Verdict::Matches => ("bcrypt-matches", "check", t.success(), t.success_wash()),
         Verdict::Differs => ("bcrypt-differs", "close", t.danger(), t.danger_wash()),
         Verdict::Malformed => ("bcrypt-malformed", "alert", t.warning(), t.warning_wash()),
@@ -185,7 +279,7 @@ fn badge(t: Theme, verdict: &Verdict, cx: &gpui::App) -> gpui::Div {
 impl Render for Pane {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::theme(cx);
-        let verdict = compare(self.candidate.read(cx).text(), self.against.read(cx).text());
+        let verdict = self.verdict.clone();
         let hashed = self.hash.is_ok();
         let shown: SharedString = match &self.hash {
             Ok(h) => h.clone().into(),
@@ -239,6 +333,7 @@ impl Render for Pane {
                             .child(
                                 Button::new("bcrypt-hash", i18n::text(cx, "hash"))
                                     .icon("play")
+                                    .enabled(!self.hashing)
                                     .tone(Tone::Primary)
                                     .render(t, cx.listener(|this, _, _, cx| this.hash_now(cx))),
                             )
@@ -338,6 +433,16 @@ mod tests {
 
     /// The same string hashed twice must differ, which is exactly why the hash is
     /// produced on a press and never on a render.
+    #[test]
+    fn what_is_cut_off_does_not_count() {
+        let long = "ä".repeat(36);
+        assert!(!is_cut(&long));
+        let longer = format!("{long}!");
+        assert!(is_cut(&longer));
+        let hash = bcrypt_hash_with_rounds(&longer, 4).expect("hash");
+        assert_eq!(compare(&format!("{long}?"), &hash), Verdict::Matches);
+    }
+
     #[test]
     fn hashing_is_random_so_it_must_never_be_a_render_side_effect() {
         let a = bcrypt_hash_with_rounds("secret", 4).expect("hash");
