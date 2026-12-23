@@ -40,30 +40,98 @@ pub(crate) fn string_format(v: &str) -> Option<&'static str> {
     (!user.is_empty() && host.contains('.') && !host.contains(' ')).then_some("email")
 }
 
-pub(crate) fn infer_schema(v: &Value) -> Value {
-    match v {
-        Value::Null => json!({ "type": "null" }),
-        Value::Bool(_) => json!({ "type": "boolean" }),
-        Value::Number(n) => json!({ "type": if n.is_f64() { "number" } else { "integer" } }),
-        Value::String(s) => match string_format(s) {
-            Some(f) => json!({ "type": "string", "format": f }),
-            None => json!({ "type": "string" }),
-        },
-        Value::Array(items) => json!({
-            "type": "array",
-            // ponytail: the first element decides `items`. Merging every
-            // element's schema is a union type nobody asked for; a mixed array
-            // is rare and still gets a usable starting point.
-            "items": items.first().map(infer_schema).unwrap_or_else(|| json!({})),
-        }),
-        Value::Object(map) => json!({
-            "type": "object",
-            "properties": Value::Object(
-                map.iter().map(|(k, v)| (k.clone(), infer_schema(v))).collect(),
-            ),
-            "required": map.keys().cloned().collect::<Vec<_>>(),
-        }),
+/// One schema that every one of `values` satisfies.
+///
+/// A list is described by all of its elements and not by the first: with
+/// `[{"a": 1}, {"a": 1.5, "b": 2}]`, the first alone gives a schema that rejects
+/// the very document it was made from.
+fn infer_all(values: &[&Value]) -> Value {
+    let kind = |v: &Value| match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(n) if n.is_f64() => "number",
+        Value::Number(_) => "integer",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    let mut kinds: Vec<&str> = Vec::new();
+    for v in values {
+        let k = kind(v);
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
     }
+    // Every integer is a number.
+    if kinds.contains(&"number") {
+        kinds.retain(|k| *k != "integer");
+    }
+    let schemas: Vec<Value> = kinds
+        .iter()
+        .map(|k| {
+            let own: Vec<&Value> = values.iter().copied().filter(|v| kind(v) == *k).collect();
+            match *k {
+                "string" => {
+                    let mut formats = own.iter().map(|v| v.as_str().and_then(string_format));
+                    let first = formats.next().flatten();
+                    match first.filter(|f| formats.all(|other| other == Some(*f))) {
+                        Some(f) => json!({ "type": "string", "format": f }),
+                        None => json!({ "type": "string" }),
+                    }
+                }
+                "array" => {
+                    let items: Vec<&Value> =
+                        own.iter().filter_map(|v| v.as_array()).flatten().collect();
+                    json!({
+                        "type": "array",
+                        "items": if items.is_empty() { json!({}) } else { infer_all(&items) },
+                    })
+                }
+                "object" => {
+                    let maps: Vec<_> = own.iter().filter_map(|v| v.as_object()).collect();
+                    let mut keys: Vec<&String> = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for key in maps.iter().flat_map(|m| m.keys()) {
+                        if seen.insert(key) {
+                            keys.push(key);
+                        }
+                    }
+                    let properties = keys
+                        .iter()
+                        .map(|k| {
+                            let of: Vec<&Value> = maps.iter().filter_map(|m| m.get(*k)).collect();
+                            ((*k).clone(), infer_all(&of))
+                        })
+                        .collect();
+                    let required: Vec<&&String> = keys
+                        .iter()
+                        .filter(|k| maps.iter().all(|m| m.contains_key(**k)))
+                        .collect();
+                    json!({
+                        "type": "object",
+                        "properties": Value::Object(properties),
+                        "required": required,
+                    })
+                }
+                plain => json!({ "type": plain }),
+            }
+        })
+        .collect();
+    match schemas.len() {
+        1 => schemas.into_iter().next().unwrap_or_default(),
+        // Bare type names fit in one list; anything with more to say does not.
+        _ if schemas
+            .iter()
+            .all(|s| s.as_object().is_some_and(|o| o.len() == 1)) =>
+        {
+            json!({ "type": kinds })
+        }
+        _ => json!({ "anyOf": schemas }),
+    }
+}
+
+pub(crate) fn infer_schema(v: &Value) -> Value {
+    infer_all(&[v])
 }
 
 pub(crate) fn json_to_schema(a: &Args) -> Result<String> {
@@ -92,3 +160,40 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: json_to_schema,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_described_by_all_of_its_elements() {
+        let v: Value =
+            serde_json::from_str(r#"[{"a":1,"c":null},{"a":1.5,"b":"x","c":"y"}]"#).unwrap();
+        assert_eq!(
+            infer_schema(&v),
+            json!({"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "a": {"type": "number"},
+                    "c": {"type": ["null", "string"]},
+                    "b": {"type": "string"},
+                },
+                "required": ["a", "c"],
+            }})
+        );
+        let v: Value = serde_json::from_str(r#"[1, [2], []]"#).unwrap();
+        assert_eq!(
+            infer_schema(&v)["items"],
+            json!({"anyOf": [
+                {"type": "integer"},
+                {"type": "array", "items": {"type": "integer"}},
+            ]})
+        );
+    }
+
+    #[test]
+    fn a_format_holds_only_when_every_string_has_it() {
+        let v = json!(["2024-01-01", "soon"]);
+        assert_eq!(infer_schema(&v)["items"], json!({"type": "string"}));
+    }
+}

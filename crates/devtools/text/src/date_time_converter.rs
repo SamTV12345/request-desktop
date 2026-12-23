@@ -106,6 +106,18 @@ fn parse_with_offset(format: &str, s: &str) -> Option<DateTime> {
     parsed.to_datetime().ok()?.checked_sub(offset).ok()
 }
 
+/// `23.12.2026`, `23.12.2026 14:30`, with a comma or seconds if they are there.
+fn parse_german(s: &str) -> Option<DateTime> {
+    let s = s.replace(',', " ");
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Ok(date) = Date::strptime("%d.%m.%Y", &s) {
+        return Some(date.to_datetime(Time::midnight()));
+    }
+    ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"]
+        .iter()
+        .find_map(|f| DateTime::strptime(f, &s).ok())
+}
+
 pub(crate) fn parse_iso_like(s: &str) -> anyhow::Result<DateTime> {
     let s = s.trim();
     // Normalise a trailing Z and the ISO 9075 space separator so one code path
@@ -188,6 +200,9 @@ pub(crate) fn parse_date(format: &str, s: &str) -> anyhow::Result<DateTime> {
         "rfc7231" | "utc" => parse_rfc7231(s),
         "iso8601" | "iso9075" | "rfc3339" => parse_iso_like(s),
         "auto" => {
+            if let Some(dt) = parse_german(s) {
+                return Ok(dt);
+            }
             let detected = detect_date_format(s)
                 .ok_or_else(|| anyhow::anyhow!("cannot detect the format of `{s}`"))?;
             parse_date(detected, s)
@@ -275,3 +290,22 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: date_time_converter,
 };
+
+#[cfg(test)]
+mod german_tests {
+    use super::*;
+
+    #[test]
+    fn a_german_date_is_recognised() {
+        for (text, iso) in [
+            ("23.12.2026", "2026-12-23T00:00:00"),
+            ("1.2.2026 9:05", "2026-02-01T09:05:00"),
+            ("23.12.2026, 14:30:15", "2026-12-23T14:30:15"),
+        ] {
+            assert_eq!(parse_date("auto", text).unwrap().to_string(), iso, "{text}");
+        }
+        for bad in ["32.12.2026", "1.2.3.4", "12.2026"] {
+            assert!(parse_german(bad).is_none(), "{bad}");
+        }
+    }
+}

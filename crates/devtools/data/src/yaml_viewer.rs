@@ -4,74 +4,55 @@ use crate::*;
 use crate::{Args, Category, Field, Kind, Tool, arg};
 use anyhow::{Result, bail};
 
-/// A plain integer scalar sitting in a value position.
+/// Scalars whose spelling matters and would not survive the parser.
 ///
-/// `\d{19,}` is a pre-filter only — u64 still holds twenty digits, so the real
-/// decision is the `parse` below. Both delimiters are *captured* rather than
-/// looked ahead at, because the `regex` crate has no lookaround; they are put
-/// back verbatim by the replacement. What the leading delimiter buys is the
-/// exclusion of `abc1234…` and of `"1234…"`: the character before the digits
-/// must be whitespace or YAML punctuation, never a quote or a letter.
-fn big_int_re() -> &'static regex::Regex {
+/// it-tools PR #1434 was about integers wider than 64 bits, which came back
+/// rounded. The same goes for `version: 1.10` (printed as `1.1`), for
+/// `defaultMode: 0644` (printed as the string `'0644'`) and, the other way round,
+/// for `answer: 'no'`, which without its quotes is false to a YAML 1.1 reader. A
+/// formatter must not edit what it is formatting.
+///
+/// So everything that starts like a number, and every quoted word that would mean
+/// something else bare, travels as a placeholder and is put back letter for
+/// letter. The characters around it are captured rather than looked at, because
+/// the `regex` crate has no lookaround.
+fn kept_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"(?m)(^|[\s,\[\{])([+-]?[0-9]{19,})($|[\s,\]\}])").expect("static regex")
+        let word = "(?i:y|n|yes|no|on|off)|[0-9][0-9_.:+-]*";
+        regex::Regex::new(&format!(
+            r#"(?m)(^|[\s,\[\{{])([+-]?[0-9](?:[0-9A-Za-z_.:+-]*[0-9A-Za-z_.])?|'(?:{word})'|"(?:{word})")($|[\s,\]\}}])"#
+        ))
+        .expect("static regex")
     })
 }
 
-/// Carry integers wider than 64 bits across the round trip as placeholders.
-///
-/// it-tools PR #1434: a big integer either killed the parse outright ("JSON
-/// number out of range", for anything between `u64::MAX` and `u128::MAX`) or,
-/// past `u128`, was quietly rounded into an f64 and printed back as
-/// `1.2345678901234567e69`. A formatter must not edit the number it is
-/// formatting.
-///
-/// ponytail: the digits ride along as a placeholder scalar instead of through a
-/// bignum-aware `Value`, because no `Value` within reach can *emit* an integer
-/// wider than 64 bits — `serde_norway`'s serializer has nothing to hand it, so
-/// a custom `Value` would only move the problem to the output side. Known
-/// ceiling: only plain, unquoted scalars are shielded. A fully quoted numeric
-/// string is skipped on purpose, since replacing it would drop the quoting that
-/// makes it a string. Upgrade path, if it ever matters: a YAML emitter of our
-/// own.
-fn shield_big_ints(raw: &str) -> (String, String, Vec<String>) {
-    let mut tag = "RPBIGINT".to_string();
-    while raw.contains(&tag) {
-        tag.push('Q');
+fn shielded(raw: &str) -> (String, Shield) {
+    let mut shield = Shield::new(raw);
+    let mut text = raw.to_string();
+    // Twice: a match takes the comma behind it, so in `[1,2]` the second number
+    // has nothing left in front of it the first time.
+    for _ in 0..2 {
+        text = kept_re()
+            .replace_all(&text, |c: &regex::Captures| {
+                format!("{}{}{}", &c[1], shield.hide(c[2].to_string()), &c[3])
+            })
+            .into_owned();
     }
-    let mut digits: Vec<String> = Vec::new();
-    let shielded = big_int_re()
-        .replace_all(raw, |c: &regex::Captures| {
-            let lit = &c[2];
-            if lit.parse::<u64>().is_ok() || lit.parse::<i64>().is_ok() {
-                return c[0].to_string();
-            }
-            digits.push(lit.to_string());
-            format!("{}{tag}{}Z{}", &c[1], digits.len() - 1, &c[3])
-        })
-        .into_owned();
-    (shielded, tag, digits)
+    (text, shield)
 }
 
-fn restore_big_ints(out: &str, tag: &str, digits: &[String]) -> String {
-    if digits.is_empty() {
-        return out.to_string();
+fn sorted_yaml(v: serde_norway::Value) -> serde_norway::Value {
+    use serde_norway::Value;
+    match v {
+        Value::Mapping(m) => {
+            let mut members: Vec<_> = m.into_iter().map(|(k, v)| (k, sorted_yaml(v))).collect();
+            members.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            Value::Mapping(members.into_iter().collect())
+        }
+        Value::Sequence(a) => Value::Sequence(a.into_iter().map(sorted_yaml).collect()),
+        other => other,
     }
-    // One pass, so a document full of big integers stays linear rather than
-    // turning into one `replace` per literal.
-    let re = match regex::Regex::new(&format!("{tag}([0-9]+)Z")) {
-        Ok(re) => re,
-        Err(_) => return out.to_string(),
-    };
-    re.replace_all(out, |c: &regex::Captures| {
-        c[1].parse::<usize>()
-            .ok()
-            .and_then(|i| digits.get(i))
-            .cloned()
-            .unwrap_or_else(|| c[0].to_string())
-    })
-    .into_owned()
 }
 
 pub(crate) fn yaml_viewer(args: &Args) -> Result<String> {
@@ -80,20 +61,26 @@ pub(crate) fn yaml_viewer(args: &Args) -> Result<String> {
     if raw.is_empty() {
         bail!("no YAML input");
     }
-    let (shielded, tag, digits) = shield_big_ints(raw);
-    let v = yaml_str(&shielded)?;
-    let out = to_yaml(&if flag(args, t, "sortKeys") {
-        sorted(&v)
-    } else {
-        v
-    })?;
-    Ok(restore_big_ints(&out, &tag, &digits))
+    let (text, shield) = shielded(raw);
+    // Where a placeholder cannot stand (`!!int 3`), and for an error that points
+    // at the user's own line and column, the text as it was typed decides.
+    let (docs, shield) = match yaml_docs(&text) {
+        Ok(docs) => (docs, shield),
+        Err(_) => (yaml_docs(raw)?, Shield::new(raw)),
+    };
+    let sort = flag(args, t, "sortKeys");
+    let mut out = Vec::with_capacity(docs.len());
+    for doc in docs {
+        let doc = if sort { sorted_yaml(doc) } else { doc };
+        out.push(serde_norway::to_string(&doc)?);
+    }
+    Ok(shield.restore(&out.join("---\n")))
 }
 
 pub static TOOL: Tool = Tool {
     id: "yaml-viewer",
     name: "YAML prettify and validate",
-    description: "Format and validate a YAML document.",
+    description: "Format and validate YAML, several documents included. Comments are not kept.",
     category: Category::Data,
     keywords: &["yaml", "yml", "viewer", "prettify", "validate"],
     fields: &[
@@ -142,7 +129,86 @@ mod tests {
         // A quoted numeric string keeps its quoting: it is a string, not a
         // number, and shielding it would silently change that.
         let out = ok("yaml-viewer", &[("input", &format!("a: \"{big}\""))]);
-        assert!(out.contains(big) && out.contains('\''), "{out}");
+        assert!(out.contains(&format!("\"{big}\"")), "{out}");
+    }
+
+    #[test]
+    fn a_formatter_leaves_the_values_alone() {
+        for doc in [
+            "version: 1.10",
+            "defaultMode: 0644",
+            "answer: 'no'",
+            "answer: no",
+            "port: \"22:22\"",
+            "ports: 22:22",
+            "day: 2024-01-01",
+            "day: '2024-01-01'",
+            "n: 1_000",
+            "image: !Ref Name",
+            "a: 1\n---\nb: 2",
+            "1: one",
+        ] {
+            assert_eq!(ok("yaml-viewer", &[("input", doc)]).trim(), doc);
+        }
+        assert_eq!(
+            ok("yaml-viewer", &[("input", "a: [1.10,2.20,'no']")]),
+            "a:\n- 1.10\n- 2.20\n- 'no'\n"
+        );
+        assert_eq!(ok("yaml-viewer", &[("input", "a: !!int 3")]), "a: 3\n");
+    }
+
+    #[test]
+    fn yaml_becomes_json_the_way_it_is_used() {
+        let json = |yaml| ok("yaml-to-json-converter", &[("input", yaml)]);
+        let same = |yaml, want: &str| {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&json(yaml)).unwrap(),
+                serde_json::from_str::<serde_json::Value>(want).unwrap(),
+                "{yaml}"
+            );
+        };
+        same("a: 1\n---\nb: 2\n---\n", r#"[{"a":1},{"b":2}]"#);
+        same("80: http\ntrue: x", r#"{"80":"http","true":"x"}"#);
+        same(
+            "base: &b {x: 1}\nc:\n  <<: *b\n  y: 2",
+            r#"{"base":{"x":1},"c":{"x":1,"y":2}}"#,
+        );
+        same("a: !Ref b", r#"{"a":"b"}"#);
+    }
+
+    #[test]
+    fn text_that_yaml_11_would_misread_is_quoted() {
+        assert_eq!(
+            ok(
+                "json-to-yaml-converter",
+                &[(
+                    "input",
+                    r#"{"on":"no","d":"2024-01-01","p":"22:22","t":"yes sir","b":false}"#
+                )]
+            ),
+            "'on': 'no'\nd: '2024-01-01'\np: '22:22'\nt: yes sir\nb: false\n"
+        );
+    }
+
+    #[test]
+    fn toml_dates_and_nulls() {
+        assert_eq!(
+            ok(
+                "toml-to-json",
+                &[("input", "d = 2024-01-01T00:00:00Z\na = 07:30:00")]
+            ),
+            "{\n  \"d\": \"2024-01-01T00:00:00Z\",\n  \"a\": \"07:30:00\"\n}"
+        );
+        assert_eq!(
+            ok(
+                "json-to-toml",
+                &[("input", r#"{"a":1,"b":{"c":null,"d":2}}"#)]
+            ),
+            "a = 1\n\n[b]\nd = 2\n\n# left out, TOML has no null: b.c\n"
+        );
+        for bad in ["[1]", "1", r#"{"a":[1,null]}"#] {
+            assert!(run("json-to-toml", &[("input", bad)]).is_err(), "{bad}");
+        }
     }
 
     /// PR #957: the message must say where.

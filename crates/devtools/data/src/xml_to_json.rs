@@ -2,7 +2,7 @@
 
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool, arg};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 
 pub(crate) fn insert_child(
     map: &mut serde_json::Map<String, serde_json::Value>,
@@ -35,7 +35,10 @@ pub(crate) fn xml_to_json(args: &Args) -> Result<String> {
 
     use quick_xml::events::Event;
     loop {
-        match r.read_event().context("invalid XML")? {
+        match r
+            .read_event()
+            .map_err(|e| anyhow::anyhow!("invalid XML: {e}"))?
+        {
             Event::Start(e) => {
                 saw_element = true;
                 let name: String = e.name().into_inner().into();

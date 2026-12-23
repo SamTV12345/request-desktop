@@ -1,8 +1,12 @@
 //! Which font families the app actually draws with.
 //!
-//! The design names three faces — Caprasimo, Figtree, JetBrains Mono — and a
-//! machine may have none of them. This resolves each to the best installed
-//! substitute **once, at startup**, and hands the result out as a `Global`. It is
+//! The design names three faces — Caprasimo, Figtree, JetBrains Mono — and they are
+//! compiled in, like the icons. Hardly any machine has them, and most views ask for
+//! `FONT_MONO` by name, which gpui answers with the default sans when it is
+//! missing: every aligned table and every ASCII drawing came out crooked.
+//!
+//! Should loading them fail, each is resolved to the best installed substitute
+//! **once, at startup**, and the result is handed out as a `Global`. It is
 //! part of the design system rather than the app because "what does a heading look
 //! like" is exactly what this crate is for, and because the input widgets need the
 //! answer too.
@@ -12,14 +16,28 @@
 //! about.
 use crate::theme::{FONT_BODY, FONT_HEADING, FONT_MONO};
 use gpui::{App, Global, SharedString};
+use std::borrow::Cow;
+
+/// All under the SIL Open Font License; the licences lie beside them.
+const EMBEDDED: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Caprasimo-Regular.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
+];
 
 /// Substitutes per role, closest first, ending in a face Windows always has.
-/// Nothing is downloaded and no dependency is added: the design's own face wins
-/// when it is installed, otherwise the nearest shape in the same category —
+/// The design's own face wins, otherwise the nearest shape in the same category —
 /// a slab for the display face, a humanist sans for body, a mono for mono.
 const HEADING_FACES: &[&str] = &[FONT_HEADING, "Rockwell", "Bookman Old Style", "Georgia"];
 const BODY_FACES: &[&str] = &[FONT_BODY, "Corbel", "Candara", "Segoe UI"];
-const MONO_FACES: &[&str] = &[FONT_MONO, "Cascadia Mono", "Consolas", "Courier New"];
+const MONO_FACES: &[&str] = &[
+    FONT_MONO,
+    "JetBrains Mono",
+    "Cascadia Mono",
+    "Consolas",
+    "Courier New",
+];
 const SCRIPT_FACES: &[&str] = &["Segoe Script", "Ink Free", "Gabriola", "Brush Script MT"];
 
 #[derive(Clone)]
@@ -64,6 +82,10 @@ fn pick_script(installed: &[String], fallback: &SharedString) -> SharedString {
     }
 }
 pub fn resolve_fonts(cx: &mut App) -> Fonts {
+    let embedded = EMBEDDED.iter().map(|f| Cow::Borrowed(*f)).collect();
+    if let Err(e) = cx.text_system().add_fonts(embedded) {
+        eprintln!("request-pilot: the embedded fonts could not be loaded: {e:#}");
+    }
     let installed = cx.text_system().all_font_names();
     let heading = pick_face(&installed, HEADING_FACES);
     let fonts = Fonts {

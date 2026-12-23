@@ -80,7 +80,10 @@ pub const FONT_BODY: &str = "Figtree";
 /// The design doc loads JetBrains Mono alongside the system fonts, for the
 /// places where alignment carries meaning: request and response bodies, tool
 /// output, timer digits.
-pub const FONT_MONO: &str = "JetBrains Mono";
+///
+/// The cut without ligatures: a tool that shows exact text must not draw `->` as an
+/// arrow or `!=` as one sign.
+pub const FONT_MONO: &str = "JetBrains Mono NL";
 
 impl Theme {
     /// Light ground — `:root` in `styles.css`.

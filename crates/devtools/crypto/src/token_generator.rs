@@ -45,12 +45,11 @@ pub(crate) fn run_token(a: &Args) -> Result<String> {
     if b(a, "symbols", false) {
         alphabet.push_str(SYMBOLS);
     }
-    // An alphabet that is empty because every charset is switched off keeps
-    // returning "" — that is it-tools' behaviour and the form makes the cause
-    // obvious. An alphabet emptied by the exclude field does not: the user sees
-    // three charsets ticked and nothing coming out, so say what happened.
+    if alphabet.is_empty() {
+        bail!("choose at least one kind of character");
+    }
     let excluded: Vec<char> = s(a, "exclude", "").chars().collect();
-    if !alphabet.is_empty() && !excluded.is_empty() {
+    if !excluded.is_empty() {
         alphabet.retain(|c| !excluded.contains(&c));
         if alphabet.is_empty() {
             bail!("the excluded characters leave nothing to draw from");
@@ -91,17 +90,6 @@ mod tests {
     #[test]
     fn token_generator_charsets() {
         let t = |pairs: &[(&str, &str)]| run_token(&args(pairs)).unwrap();
-        assert_eq!(
-            t(&[
-                ("length", "10"),
-                ("uppercase", "false"),
-                ("lowercase", "false"),
-                ("numbers", "false"),
-                ("symbols", "false")
-            ])
-            .len(),
-            0
-        );
         for len in [5usize, 10, 100] {
             let token = t(&[("length", &len.to_string()), ("symbols", "true")]);
             assert_eq!(token.chars().count(), len);
@@ -155,16 +143,14 @@ mod tests {
             ]))
             .is_err()
         );
-        // ...but no charset at all still yields "", as it-tools does.
-        assert_eq!(
+        // No charset at all is no token, and says so.
+        assert!(
             run_token(&args(&[
                 ("uppercase", "false"),
                 ("lowercase", "false"),
                 ("numbers", "false"),
-                ("exclude", "abc"),
             ]))
-            .unwrap(),
-            ""
+            .is_err()
         );
     }
 }

@@ -34,12 +34,20 @@ pub(crate) fn round3(v: f64) -> String {
     fmt_f((v * 1000.0).round() / 1000.0)
 }
 
-/// The table has exactly the five columns of the `.vue`'s `header` map — no
-/// median/min/max, which upstream does not compute.
-///
-/// A suite with no parseable values is kept with 0 samples and a mean of 0
-/// (upstream `data.filter(_.isNumber)` does the same), rather than taking the
-/// whole table down: one mistyped line must not blank the other suites.
+pub(crate) fn median(data: &[f64]) -> f64 {
+    let mut sorted = data.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    match sorted.len() {
+        0 => 0.0,
+        n if n % 2 == 1 => sorted[n / 2],
+        n => (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0,
+    }
+}
+
+/// A suite with no parseable values stands at the end with 0 samples and no
+/// numbers, rather than taking the whole table down: one mistyped line must not
+/// blank the other suites. It used to come first, with a mean of 0 that made
+/// every real suite infinitely slower.
 pub(crate) fn benchmark_builder(args: &Args) -> anyhow::Result<String> {
     let id = "benchmark-builder";
     let text = nonempty("suites", a(args, id, "suites"))?;
@@ -59,14 +67,23 @@ pub(crate) fn benchmark_builder(args: &Args) -> anyhow::Result<String> {
     if suites.is_empty() {
         anyhow::bail!("no suites: put one per line, e.g. `Suite 1: 5, 10`");
     }
-    suites.sort_by(|x, y| mean(&x.1).total_cmp(&mean(&y.1)));
+    suites.sort_by(|x, y| {
+        (x.1.is_empty().cmp(&y.1.is_empty())).then(mean(&x.1).total_cmp(&mean(&y.1)))
+    });
     let best = mean(&suites[0].1);
 
     let mut out = String::from(
-        "| Position | Suite | Samples | Mean | Variance |\n\
-         | --- | --- | --- | --- | --- |\n",
+        "| Position | Suite | Samples | Mean | Median | Min | Max | Variance |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- |\n",
     );
     for (i, (label, data)) in suites.iter().enumerate() {
+        if data.is_empty() {
+            out.push_str(&format!(
+                "| {} | {label} | 0 | — | — | — | — | — |\n",
+                i + 1
+            ));
+            continue;
+        }
         let m = mean(data);
         let cmp = if i != 0 && best != m {
             let ratio = if best == 0.0 {
@@ -79,12 +96,15 @@ pub(crate) fn benchmark_builder(args: &Args) -> anyhow::Result<String> {
             String::new()
         };
         out.push_str(&format!(
-            "| {} | {} | {} | {}{unit}{} | {}{unit}{} |\n",
+            "| {} | {} | {} | {}{unit}{} | {}{unit} | {}{unit} | {}{unit} | {}{unit}{} |\n",
             i + 1,
             label,
             data.len(),
             round3(m),
             cmp,
+            round3(median(data)),
+            round3(data.iter().copied().fold(f64::INFINITY, f64::min)),
+            round3(data.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
             round3(variance(data)),
             if unit.is_empty() { "" } else { "²" },
         ));
@@ -137,13 +157,14 @@ mod tests {
             &[("suites", "Suite 1: 5, 10\nSuite 2: 8, 12"), ("unit", "ms")],
         )
         .unwrap();
-        // Exactly the five columns of the upstream table: no median/min/max.
         assert!(
-            out.starts_with("| Position | Suite | Samples | Mean | Variance |\n"),
+            out.starts_with(
+                "| Position | Suite | Samples | Mean | Median | Min | Max | Variance |\n"
+            ),
             "{out}"
         );
         assert!(
-            out.contains("| 1 | Suite 1 | 2 | 7.5ms | 6.25ms² |"),
+            out.contains("| 1 | Suite 1 | 2 | 7.5ms | 7.5ms | 5ms | 10ms | 6.25ms² |"),
             "{out}"
         );
         assert!(out.contains("Suite 2"));
@@ -158,7 +179,7 @@ mod tests {
                 &[("suites", "nothing numeric\nSuite 2: 4")]
             )
             .unwrap()
-            .contains("| 1 | Suite 1 | 0 | 0 |")
+            .contains("| 1 | Suite 2 | 1 | 4 | 4 | 4 | 4 | 0 |\n| 2 | Suite 1 | 0 | — |")
         );
     }
 }

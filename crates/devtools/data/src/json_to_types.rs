@@ -24,6 +24,8 @@ enum Ty {
     /// `null`, an empty array, or a value past the depth cap: nothing to infer.
     Any,
     Array(Box<Ty>),
+    /// An element of a list that may be `null`. A field says it itself.
+    Nullable(Box<Ty>),
     /// A named struct/interface/class, defined in the `Def` list.
     Object(String),
 }
@@ -140,32 +142,110 @@ fn singular(hint: &str) -> String {
 
 // ── analysis ────────────────────────────────────────────────────────────────
 
-/// Reduce one value to a [`Ty`], appending a definition for every object met.
-///
-/// An array takes the type of its *first* element. Merging all elements would
-/// mean union types that only TypeScript can express; the first element is what
-/// every upstream PR did, and a sample document that disagrees with itself is
-/// the rarer problem.
-fn walk(v: &Value, hint: &str, defs: &mut Vec<Def>, depth: usize) -> Ty {
+/// What is known about a place in the document after looking at every value that
+/// stands there.
+#[derive(Clone)]
+struct Shape {
+    kind: ShapeKind,
+    /// A `null` stood there, or an element of the list did not have the key.
+    nullable: bool,
+}
+
+#[derive(Clone)]
+enum ShapeKind {
+    /// Only `null`, or nothing at all.
+    Unknown,
+    Bool,
+    Int,
+    Float,
+    Str,
+    /// Types no single one of the target languages' types covers.
+    Mixed,
+    Array(Option<Box<Shape>>),
+    Object(Vec<(String, Shape)>),
+}
+
+fn shape(v: &Value) -> Shape {
+    let kind = match v {
+        Value::Null => ShapeKind::Unknown,
+        Value::Bool(_) => ShapeKind::Bool,
+        Value::Number(n) if n.is_f64() => ShapeKind::Float,
+        Value::Number(_) => ShapeKind::Int,
+        Value::String(_) => ShapeKind::Str,
+        Value::Array(items) => {
+            ShapeKind::Array(items.iter().map(shape).reduce(merge).map(Box::new))
+        }
+        Value::Object(map) => {
+            ShapeKind::Object(map.iter().map(|(k, v)| (k.clone(), shape(v))).collect())
+        }
+    };
+    Shape {
+        kind,
+        nullable: v.is_null(),
+    }
+}
+
+/// The shape that covers both. A list used to have the type of its first element,
+/// so `[1, "a"]` was a list of numbers, and a key that only the second object had
+/// was missing from the generated type.
+fn merge(a: Shape, b: Shape) -> Shape {
+    use ShapeKind::*;
+    let nullable = a.nullable || b.nullable;
+    let kind = match (a.kind, b.kind) {
+        (Unknown, k) | (k, Unknown) => k,
+        (Bool, Bool) => Bool,
+        (Int, Int) => Int,
+        (Int | Float, Int | Float) => Float,
+        (Str, Str) => Str,
+        (Array(None), Array(x)) | (Array(x), Array(None)) => Array(x),
+        (Array(Some(x)), Array(Some(y))) => Array(Some(Box::new(merge(*x, *y)))),
+        (Object(x), Object(y)) => {
+            let mut left: std::collections::HashMap<String, Shape> = y.iter().cloned().collect();
+            let mut out: Vec<(String, Shape)> = x
+                .into_iter()
+                .map(|(k, mut mine)| match left.remove(&k) {
+                    Some(theirs) => (k, merge(mine, theirs)),
+                    None => {
+                        mine.nullable = true;
+                        (k, mine)
+                    }
+                })
+                .collect();
+            // In the order the second object has them.
+            for (k, _) in y {
+                if let Some(mut theirs) = left.remove(&k) {
+                    theirs.nullable = true;
+                    out.push((k, theirs));
+                }
+            }
+            Object(out)
+        }
+        _ => Mixed,
+    };
+    Shape { kind, nullable }
+}
+
+/// Reduce a shape to a [`Ty`], appending a definition for every object met.
+fn walk(v: &Shape, hint: &str, defs: &mut Vec<Def>, depth: usize) -> Ty {
     if depth > MAX_DEPTH {
         return Ty::Any;
     }
-    match v {
-        Value::Null => Ty::Any,
-        Value::Bool(_) => Ty::Bool,
-        Value::Number(n) => {
-            if n.is_f64() {
-                Ty::Float
+    match &v.kind {
+        ShapeKind::Unknown | ShapeKind::Mixed => Ty::Any,
+        ShapeKind::Bool => Ty::Bool,
+        ShapeKind::Int => Ty::Int,
+        ShapeKind::Float => Ty::Float,
+        ShapeKind::Str => Ty::Str,
+        ShapeKind::Array(None) => Ty::Array(Box::new(Ty::Any)),
+        ShapeKind::Array(Some(item)) => {
+            let ty = walk(item, &singular(hint), defs, depth + 1);
+            Ty::Array(Box::new(if item.nullable {
+                Ty::Nullable(Box::new(ty))
             } else {
-                Ty::Int
-            }
+                ty
+            }))
         }
-        Value::String(_) => Ty::Str,
-        Value::Array(items) => Ty::Array(Box::new(match items.first() {
-            Some(first) => walk(first, &singular(hint), defs, depth + 1),
-            None => Ty::Any,
-        })),
-        Value::Object(map) => {
+        ShapeKind::Object(members) => {
             let mut name = pascal(hint);
             // Two `address` objects in different branches would otherwise
             // collide into one definition that fits neither.
@@ -179,16 +259,49 @@ fn walk(v: &Value, hint: &str, defs: &mut Vec<Def>, depth: usize) -> Ty {
                 name: name.clone(),
                 fields: Vec::new(),
             });
-            for (k, child) in map {
+            for (k, child) in members {
                 let ty = walk(child, k, defs, depth + 1);
                 defs[at].fields.push(FieldDef {
                     json: k.clone(),
                     ty,
-                    nullable: child.is_null(),
+                    nullable: child.nullable,
                 });
             }
             Ty::Object(name)
         }
+    }
+}
+
+/// `class` cannot be the name of anything in Java. The annotation that maps a
+/// field to its key follows by itself, since the name is no longer the key.
+fn java_name(raw: &str) -> String {
+    const KEYWORDS: &str = " abstract assert boolean break byte case catch char class const \
+         continue default do double else enum extends false final finally float for goto if \
+         implements import instanceof int interface long native new null package private \
+         protected public record return short static strictfp super switch synchronized this \
+         throw throws transient true try void volatile while yield ";
+    let name = camel(raw);
+    if KEYWORDS.contains(&format!(" {name} ")) {
+        format!("{name}_")
+    } else {
+        name
+    }
+}
+
+/// `type` is `r#type` in Rust, which serde still maps to `type`. Four keywords
+/// cannot be written that way.
+fn rust_name(raw: &str) -> String {
+    const KEYWORDS: &str = " abstract as async await become box break const continue do dyn \
+         else enum extern false final fn for gen if impl in let loop macro match mod move mut \
+         override priv pub ref return static struct trait true try type typeof unsafe unsized \
+         use virtual where while yield ";
+    let name = snake(raw);
+    if matches!(name.as_str(), "self" | "super" | "crate") {
+        format!("{name}_")
+    } else if KEYWORDS.contains(&format!(" {name} ")) {
+        format!("r#{name}")
+    } else {
+        name
     }
 }
 
@@ -205,6 +318,13 @@ fn ty_name(ty: &Ty, lang: &str) -> String {
         Ty::Object(n) => n.clone(),
         Ty::Array(inner) => {
             let e = ty_name(inner, lang);
+            // Java's generics take no primitives.
+            let e = match (lang, e.as_str()) {
+                ("Java", "long") => "Long".to_string(),
+                ("Java", "double") => "Double".to_string(),
+                ("TypeScript", _) if matches!(**inner, Ty::Nullable(_)) => format!("({e})"),
+                _ => e,
+            };
             match lang {
                 "TypeScript" => format!("{e}[]"),
                 "Go" => format!("[]{e}"),
@@ -214,6 +334,7 @@ fn ty_name(ty: &Ty, lang: &str) -> String {
                 _ => "array".to_string(),
             }
         }
+        Ty::Nullable(inner) => nullable(&ty_name(inner, lang), inner, lang),
         prim => {
             let row: [&str; 6] = match prim {
                 Ty::Bool => ["boolean", "bool", "bool", "Boolean", "bool", "bool"],
@@ -313,8 +434,8 @@ fn render(defs: &[Def], lang: &str) -> String {
                     } else {
                         t
                     };
-                    let name = snake(&f.json);
-                    if name != f.json {
+                    let name = rust_name(&f.json);
+                    if name.trim_start_matches("r#") != f.json {
                         let _ = writeln!(out, "    #[serde(rename = {:?})]", f.json);
                     }
                     let _ = writeln!(out, "    pub {name}: {t},");
@@ -335,7 +456,7 @@ fn render(defs: &[Def], lang: &str) -> String {
                         } else {
                             t
                         };
-                        let name = camel(&f.json);
+                        let name = java_name(&f.json);
                         let ann = if name == f.json {
                             String::new()
                         } else {
@@ -403,7 +524,7 @@ fn json_to_types(a: &Args) -> Result<String> {
     };
     let value: Value = serde_json::from_str(raw).context("invalid JSON")?;
     let mut defs = Vec::new();
-    let ty = walk(&value, root, &mut defs, 0);
+    let ty = walk(&shape(&value), root, &mut defs, 0);
     if defs.is_empty() {
         // A scalar or an array of scalars has no object to name, so say what
         // it is rather than emitting an empty file.
@@ -449,6 +570,51 @@ mod tests {
 
     const DOC: &str = r#"{"id":42,"user_name":"ada","score":9.5,"admin":true,
         "tags":["math"],"address":{"city":"London","postal_code":null}}"#;
+
+    #[test]
+    fn a_list_has_the_type_of_all_its_elements() {
+        let doc =
+            r#"{"mix":[1,"a"],"n":[1,2.5],"gap":[1,null],"items":[{"a":1},{"a":null,"b":"x"}]}"#;
+        let to = |lang| ok("json-to-types", &[("input", doc), ("language", lang)]);
+        let ts = to("TypeScript");
+        for line in [
+            "mix: unknown[];",
+            "n: number[];",
+            "gap: (number | null)[];",
+            "a?: number | null;",
+            "b?: string | null;",
+        ] {
+            assert!(ts.contains(line), "{line}\n{ts}");
+        }
+        let rust = to("Rust");
+        for line in [
+            "mix: Vec<serde_json::Value>,",
+            "n: Vec<f64>,",
+            "gap: Vec<Option<i64>>,",
+            "a: Option<i64>,",
+            "b: Option<String>,",
+        ] {
+            assert!(rust.contains(line), "{line}\n{rust}");
+        }
+        assert!(to("Java").contains("List<Long> gap"));
+    }
+
+    #[test]
+    fn a_keyword_is_no_field_name() {
+        let doc = r#"{"class":"x","type":"y","self":1}"#;
+        let java = ok("json-to-types", &[("input", doc), ("language", "Java")]);
+        assert!(
+            java.contains(r#"@JsonProperty("class") String class_"#),
+            "{java}"
+        );
+        let rust = ok("json-to-types", &[("input", doc), ("language", "Rust")]);
+        assert!(rust.contains("pub r#type: String"), "{rust}");
+        assert!(!rust.contains(r#"rename = "type""#), "{rust}");
+        assert!(
+            rust.contains("rename = \"self\")]\n    pub self_: i64"),
+            "{rust}"
+        );
+    }
 
     #[test]
     fn typescript_is_the_default_and_nests() {

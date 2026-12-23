@@ -1,7 +1,8 @@
 //! `json-viewer`
 
+use crate::lossless::{self, Json};
 use crate::*;
-use crate::{Args, Category, Field, Kind, Tool};
+use crate::{Args, Category, Field, Kind, Tool, arg};
 use anyhow::Result;
 
 /// Replace every string that is itself a JSON document with the document.
@@ -19,63 +20,50 @@ use anyhow::Result;
 /// `depth` bounds the "a string inside the string" case; `serde_json` itself
 /// stops at 128 levels, and each unwrapping step consumes real characters, so
 /// this is belt and braces rather than the only guard.
-fn unescape_nested(v: &mut serde_json::Value, depth: u32) -> bool {
-    use serde_json::Value;
+fn unescape_nested(v: &mut Json, depth: u32) -> bool {
     match v {
-        Value::String(s) => {
-            if depth == 0 {
+        Json::Scalar(text) => {
+            if depth == 0 || !text.starts_with('"') {
                 return false;
             }
-            let trimmed = s.trim();
-            if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
+            let Ok(inner) = serde_json::from_str::<String>(text) else {
+                return false;
+            };
+            let inner = inner.trim();
+            if !inner.starts_with(['{', '[']) {
                 return false;
             }
-            match serde_json::from_str::<Value>(trimmed) {
-                Ok(mut inner) if inner.is_object() || inner.is_array() => {
+            match lossless::parse(inner) {
+                Ok(mut inner) => {
                     unescape_nested(&mut inner, depth - 1);
                     *v = inner;
                     true
                 }
-                _ => false,
+                Err(_) => false,
             }
         }
         // `fold`, not `any`: `any` short-circuits, and every element has to be
         // visited so the whole document is unwrapped, not just up to the first
         // hit. Clippy's suggestion would be a bug here.
         #[allow(clippy::unnecessary_fold)]
-        Value::Array(a) => a
+        Json::Array(a) => a
             .iter_mut()
             .fold(false, |hit, x| unescape_nested(x, depth) || hit),
         #[allow(clippy::unnecessary_fold)]
-        Value::Object(o) => o
+        Json::Object(o) => o
             .iter_mut()
             .fold(false, |hit, (_, x)| unescape_nested(x, depth) || hit),
-        _ => false,
     }
-}
-
-fn render(v: &serde_json::Value, indent: usize) -> Result<String> {
-    if indent == 0 {
-        return Ok(v.to_string());
-    }
-    let pad = vec![b' '; indent];
-    let mut buf = Vec::new();
-    let mut ser = serde_json::Serializer::with_formatter(
-        &mut buf,
-        serde_json::ser::PrettyFormatter::with_indent(&pad),
-    );
-    serde::Serialize::serialize(v, &mut ser)?;
-    Ok(String::from_utf8(buf)?)
 }
 
 pub(crate) fn json_viewer(args: &Args) -> Result<String> {
     let t = &TOOLS[8];
-    let mut v = json(args, t, "input")?;
+    let mut v = lossless::parse(arg(args, t, "input"))?;
     if flag(args, t, "sortKeys") {
-        v = sorted(&v);
+        v = v.sorted();
     }
     let indent = num(args, t, "indent")?.clamp(0, 16) as usize;
-    let pretty = render(&v, indent)?;
+    let pretty = v.render(indent);
 
     // The second panel only appears when there is something in it. Escaped
     // payloads are the exception, not the rule, and a duplicate panel on every
@@ -88,7 +76,7 @@ pub(crate) fn json_viewer(args: &Args) -> Result<String> {
     }
     Ok([
         crate::section("Formatted", Ok(pretty)),
-        crate::section("Escaped JSON resolved", render(&unwrapped, indent)),
+        crate::section("Escaped JSON resolved", Ok(unwrapped.render(indent))),
     ]
     .join("\n\n"))
 }

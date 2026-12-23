@@ -6,8 +6,14 @@ use anyhow::Result;
 
 pub(crate) fn json_diff(args: &Args) -> Result<String> {
     let t = &TOOLS[7];
-    let left = serde_json::to_string_pretty(&json(args, t, "left")?)?;
-    let right = serde_json::to_string_pretty(&json(args, t, "right")?)?;
+    // Keys in order: two objects that differ only in the order of their members
+    // are the same object, and used to be shown as a change on every line.
+    let side = |key: &str| -> Result<String> {
+        let doc = crate::lossless::parse(crate::arg(args, t, key))
+            .map_err(|e| anyhow::anyhow!("{key}: {e:#}"))?;
+        Ok(doc.sorted().render(2))
+    };
+    let (left, right) = (side("left")?, side("right")?);
     if left == right {
         return Ok("the two documents are equal".into());
     }
@@ -35,6 +41,22 @@ pub static TOOL: Tool = Tool {
 mod tests {
 
     use crate::testing::*;
+    #[test]
+    fn the_order_of_keys_is_no_difference() {
+        assert_eq!(
+            ok(
+                "json-diff",
+                &[
+                    ("left", r#"{"a":1,"b":[1,2]}"#),
+                    ("right", r#"{"b":[1,2],"a":1}"#)
+                ]
+            ),
+            "the two documents are equal"
+        );
+        let e = run("json-diff", &[("left", "{}"), ("right", "{")]).unwrap_err();
+        assert!(e.to_string().starts_with("right:"), "{e}");
+    }
+
     #[test]
     fn json_diff_reports_changes_and_equality() {
         assert_eq!(

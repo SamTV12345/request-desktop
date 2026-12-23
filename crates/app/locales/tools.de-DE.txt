@@ -137,7 +137,7 @@ week-numbers-converter|Kalenderwochen|ISO-Kalenderwoche, Wochenanfang und -ende,
 wifi-qr-code-generator|WLAN-QR-Code|Einen QR-Code erzeugen, der ein Gerät direkt mit dem WLAN verbindet.
 xml-formatter|XML formatieren|Ein XML-Dokument einrücken und Syntaxfehler melden.
 xml-to-json|XML zu JSON|XML in JSON umwandeln (Kompaktform von xml-js).
-yaml-viewer|YAML formatieren und prüfen|Ein YAML-Dokument formatieren und prüfen.
+yaml-viewer|YAML formatieren und prüfen|YAML formatieren und prüfen, auch mit mehreren Dokumenten. Kommentare gehen dabei verloren.
 yaml-to-json-converter|YAML zu JSON|YAML in JSON umwandeln.
 yaml-to-toml|YAML zu TOML|YAML in TOML umwandeln.
 curl-to-http|cURL zu .http-Anfrage|Einfügen, was der Browser kopiert hat, und eine Anfrage für eine .http-Datei erhalten.

@@ -17,8 +17,69 @@ pub(crate) const SECRET_HEADERS: &[&str] = &[
 pub(crate) const SECRET_PARAMS: &[&str] = &[
     "token", "access_token", "refresh_token", "id_token", "api_key", "apikey",
     "key", "password", "passwd", "secret", "code", "client_secret", "signature",
-    "sig", "auth",
+    "sig", "auth", "jwt", "session", "sessionid", "session_id", "sid", "ticket",
+    "assertion", "client_assertion", "code_verifier", "otp", "samlresponse",
+    "x-amz-signature", "x-amz-security-token", "x-amz-credential",
 ];
+
+/// Redact the secrets inside a URL: `user:password@`, and every parameter of the
+/// query or the fragment whose name says it is one.
+///
+/// A HAR spells the same request twice, as a parsed `queryString` and as the raw
+/// `url`. Cleaning only the parsed half left the token standing in the line above.
+pub(crate) fn redact_url(url: &str, count: &mut usize) -> String {
+    let (head, tail) = match url.find(['?', '#']) {
+        Some(at) => url.split_at(at),
+        None => (url, ""),
+    };
+    let mut out = String::with_capacity(url.len());
+    match head.split_once("://") {
+        Some((scheme, rest)) => {
+            let end = rest.find('/').unwrap_or(rest.len());
+            match rest[..end].rfind('@') {
+                Some(at) => {
+                    out.push_str(&format!("{scheme}://{REDACTED}{}", &rest[at..]));
+                    *count += 1;
+                }
+                None => out.push_str(head),
+            }
+        }
+        None => out.push_str(head),
+    }
+    // Every separator starts a new pair, and each is put back as it was.
+    let mut rest = tail;
+    while let Some(sep) = rest.chars().next() {
+        out.push(sep);
+        rest = &rest[sep.len_utf8()..];
+        let end = rest.find(['?', '#', '&', ';']).unwrap_or(rest.len());
+        let (pair, after) = rest.split_at(end);
+        match pair.split_once('=') {
+            Some((name, value))
+                if !value.is_empty() && SECRET_PARAMS.contains(&name.to_lowercase().as_str()) =>
+            {
+                out.push_str(&format!("{name}={REDACTED}"));
+                *count += 1;
+            }
+            _ => out.push_str(pair),
+        }
+        rest = after;
+    }
+    out
+}
+
+/// Redact the URLs that stand in a `Referer`, `Location` or `Origin` header.
+fn redact_header_urls(list: Option<&mut Value>, count: &mut usize) {
+    let Some(Value::Array(items)) = list else {
+        return;
+    };
+    for item in items {
+        if let Some(Value::String(value)) = item.get_mut("value")
+            && value.contains("://")
+        {
+            *value = redact_url(value, count);
+        }
+    }
+}
 
 pub(crate) const REDACTED: &str = "[REDACTED]";
 
@@ -57,11 +118,28 @@ pub(crate) fn har_sanitizer(a: &Args) -> Result<String> {
 
     let (mut headers, mut cookies, mut params, mut bodies) = (0, 0, 0, 0);
     for entry in entries.iter_mut() {
+        // Chrome's own extension: the frames of a WebSocket, which are bodies.
+        if drop_bodies
+            && let Some(frames) = entry
+                .get_mut("_webSocketMessages")
+                .and_then(Value::as_array_mut)
+        {
+            for frame in frames.iter_mut().filter_map(Value::as_object_mut) {
+                frame.insert("data".into(), json!(REDACTED));
+                bodies += 1;
+            }
+        }
         for side in ["request", "response"] {
             let Some(msg) = entry.get_mut(side).and_then(Value::as_object_mut) else {
                 continue;
             };
             redact_name_value_list(msg.get_mut("headers"), SECRET_HEADERS, &mut headers);
+            redact_header_urls(msg.get_mut("headers"), &mut params);
+            for key in ["url", "redirectURL"] {
+                if let Some(Value::String(url)) = msg.get_mut(key) {
+                    *url = redact_url(url, &mut params);
+                }
+            }
             // Every cookie is a credential; the names are not a fixed list.
             if let Some(Value::Array(items)) = msg.get_mut("cookies") {
                 for item in items {
@@ -144,5 +222,44 @@ mod tests {
             out.contains("2 header(s), 1 cookie(s), 1 parameter(s)"),
             "{out}"
         );
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn a_url_loses_its_secrets_and_nothing_else() {
+        let mut n = 0;
+        assert_eq!(
+            redact_url(
+                "https://a.de/x?q=1&Token=abc&page=2#access_token=zz",
+                &mut n
+            ),
+            "https://a.de/x?q=1&Token=[REDACTED]&page=2#access_token=[REDACTED]"
+        );
+        assert_eq!(
+            redact_url("https://ada:pw@a.de/x@y", &mut n),
+            "https://[REDACTED]@a.de/x@y"
+        );
+        assert_eq!(n, 3);
+        for clean in ["https://a.de/x?q=ä&b", "/relative?a=1", "", "https://a.de?"] {
+            assert_eq!(redact_url(clean, &mut n), clean);
+        }
+        assert_eq!(n, 3);
+    }
+
+    /// The whole promise of the tool: the secret is nowhere in what comes out.
+    #[test]
+    fn no_copy_of_the_token_survives() {
+        let har = r#"{"log":{"entries":[{
+            "request":{"url":"https://a.de/x?token=SECRET1","queryString":[{"name":"token","value":"SECRET1"}],
+              "headers":[{"name":"Referer","value":"https://a.de/?code=SECRET2"},{"name":"Cookie","value":"SECRET3"}]},
+            "response":{"redirectURL":"https://a.de/#id_token=SECRET4","headers":[],"cookies":[]},
+            "_webSocketMessages":[{"type":"send","data":"SECRET5"}]}]}}"#;
+        let args: Args = [("input".to_string(), har.to_string())].into();
+        let out = har_sanitizer(&args).unwrap();
+        assert!(!out.contains("SECRET"), "{out}");
     }
 }
