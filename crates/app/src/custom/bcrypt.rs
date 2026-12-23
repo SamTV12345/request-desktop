@@ -14,7 +14,7 @@
 //!    string, so the answer arrived as the line `Compare string with hash: No`
 //!    inside a text area — with "No" also covering "that is not a bcrypt hash".
 //!    Here it is a badge, and a malformed hash says so.
-use super::{Button, Note, NoteKind, Tone, header};
+use super::{Button, Note, NoteKind, Tone, tool_header};
 use crate::i18n;
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString,
@@ -199,7 +199,7 @@ impl Render for Pane {
             .size_full()
             .p(space::S4)
             .overflow_hidden()
-            .child(header(t, "Bcrypt", i18n::text(cx, "description-bcrypt")))
+            .child(tool_header(t, "bcrypt", cx))
             // ---- hash
             .child(
                 card(t)

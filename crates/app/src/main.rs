@@ -41,6 +41,7 @@ mod request_pane;
 use request_pilot::session;
 mod tabs;
 mod tool_pane;
+mod tool_text;
 mod tools;
 mod track;
 mod update;
@@ -1015,12 +1016,14 @@ impl Workspace {
         }
         let content = match custom::pane(tool.id, window, cx) {
             Some(view) => Content::Custom(view),
-            None if unavailable(tool) => Content::Unavailable(custom::unavailable_reason(tool.id)),
+            None if unavailable(tool) => {
+                Content::Unavailable(custom::unavailable_reason(tool.id, cx).into())
+            }
             None => Content::Generic(cx.new(|cx| ToolPane::new(tool, window, cx))),
         };
         self.tool_tabs.open(Tab {
             key,
-            title: tool.name.into(),
+            title: tool_text::name(cx, tool).into(),
             content,
             pinned: false,
         });
@@ -2016,7 +2019,7 @@ impl Workspace {
 
     fn tools_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let query = self.tool_query.read(cx).text().to_string();
-        let found = rp_devtools::search(&query);
+        let found = tool_text::search(cx.global::<i18n::I18n>(), &query);
         // The tag row is built from what the *search* found, before the category
         // filter — see `tools::tags` for why that is not interchangeable.
         let tags = tools::tags(&found, self.tool_filter);
@@ -2032,6 +2035,11 @@ impl Workspace {
             g.category
                 .map(|cat| i18n::text(cx, &tools::category_key(cat)))
         });
+        for group in groups.iter_mut().filter(|g| !g.pinned) {
+            group
+                .tools
+                .sort_by_key(|tool| tool_text::name(cx, tool).to_lowercase());
+        }
         // Flattened to plain data, not to elements: `uniform_list`'s closure is
         // `'static` and builds only the dozen rows actually on screen, so what it
         // captures may not borrow `self` and may not be pre-built.
@@ -2050,6 +2058,7 @@ impl Workspace {
             for (i, tool) in group.tools.iter().enumerate() {
                 rows.push(ToolRow::Tool {
                     tool,
+                    name: tool_text::name(cx, tool),
                     active: selected == Some(TabKey::Tool(tool.id)),
                     // Only the pinned group numbers its rows — the same tool lower
                     // down in its category must not claim a second shortcut.
@@ -2329,6 +2338,7 @@ impl Workspace {
             } => group_heading(t, label.clone(), pinned, count).into_any_element(),
             ToolRow::Tool {
                 tool,
+                name,
                 active,
                 slot,
                 pinned,
@@ -2337,7 +2347,7 @@ impl Workspace {
                 .w_full()
                 .flex()
                 .flex_col()
-                .child(Self::tool_row(t, ws, tool, active, slot, pinned))
+                .child(Self::tool_row(t, ws, tool, name, active, slot, pinned))
                 .into_any_element(),
         }
     }
@@ -2349,6 +2359,7 @@ impl Workspace {
         t: theme::Theme,
         ws: &WeakEntity<Workspace>,
         tool: &'static Tool,
+        name: &'static str,
         active: bool,
         slot: Option<usize>,
         pinned: bool,
@@ -2386,7 +2397,7 @@ impl Workspace {
             .h(TOOL_ROW_H)
             .text_size(ROW_TEXT)
             // Tool names run long too — "Encode/decode url formatted strings".
-            .tooltip(move |_, cx| cx.new(|_| Tip(tool.name.into())).into())
+            .tooltip(move |_, cx| cx.new(|_| Tip(name.into())).into())
             // A tool with no UI is dimmed rather than labelled: the count in the
             // footer says how many, and the row still opens to explain itself.
             .when(unavailable(tool), |d| d.opacity(UNAVAILABLE_OPACITY))
@@ -2400,7 +2411,7 @@ impl Workspace {
                         .bg(t.accent_2_ramp.s500),
                 )
             })
-            .child(div().flex_1().min_w_0().truncate().child(tool.name))
+            .child(div().flex_1().min_w_0().truncate().child(name))
             // The shortcut hint, in mono like every other key hint in the app.
             .when_some(slot, |d, i| {
                 d.child(
@@ -3718,7 +3729,7 @@ impl Render for Workspace {
                         t,
                         "alert",
                         i18n::text(cx, "no-ui-tool"),
-                        *reason,
+                        reason.clone(),
                     ))
                     .into_any_element(),
                 None => div()
@@ -4119,6 +4130,7 @@ enum ToolRow {
     },
     Tool {
         tool: &'static Tool,
+        name: &'static str,
         active: bool,
         /// `Some(i)` in the pinned group: this row answers to ⌘/Ctrl+`i+1`.
         slot: Option<usize>,

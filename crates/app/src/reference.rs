@@ -437,7 +437,9 @@ pub fn row(t: theme::Theme, row: &Row) -> gpui::AnyElement {
                         .text_size(if *head { text::LABEL } else { text::CONTROL })
                         .text_color(if *head { t.text_label() } else { t.text })
                         .when(!*head, |d| d.font_family(FONT_MONO))
-                        .child(value.clone()),
+                        // The cell is set in mono as it is; the backticks that ask
+                        // for that in the source are not part of what it says.
+                        .child(value.replace('`', "")),
                 );
             }
             line.into_any_element()

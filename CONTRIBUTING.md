@@ -36,7 +36,7 @@ drive the app's real loader instead of a copy of it; everything else in
 # All from the repo root.
 cargo fmt --all --check                             # formatting
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                              # 926 tests
+cargo test --workspace                              # 941 tests
 cargo build -p request-pilot                        # gpui app compiles + links
 cargo deny check                                    # advisories, bans, licenses
 ```
@@ -168,14 +168,14 @@ off the PR path — cargo-fuzz needs nightly and a full rebuild of every target.
 ### Every gate is green
 
 `fmt`, `clippy` (`-D warnings`, whole workspace, all targets) and
-`cargo test --workspace` (**926 tests**) all pass. There is no allow-list
+`cargo test --workspace` (**941 tests**) all pass. There is no allow-list
 hiding a lint and no failing assertion being tolerated, so any red you see is
 something you changed.
 
 ### What CI does not cover (deliberate tradeoff)
 
 The `test` matrix runs **only `rp-core` and `rp-devtools`** on all three
-platforms — 508 of the workspace's 926 tests. The 418 it skips are
+platforms — 518 of the workspace's 941 tests. The 423 it skips are
 `request-pilot` (239), `rp-mcp` (75), `rp-ui` (61) and `rp-store` (40). The
 release workflow does run `cargo test --workspace`, so a break in one of those
 four blocks a tag but not a merge.
@@ -193,7 +193,7 @@ linker, so `build-app` is what catches a missing gpui system library.
 
 **The gap this leaves:** a Windows- or macOS-only compile or link break in
 `request-pilot` will not be caught by CI, and neither will a failure in any of
-the 418 tests outside `rp-core`/`rp-devtools`. Both surface in
+the 423 tests outside `rp-core`/`rp-devtools`. Both surface in
 `.github/workflows/release.yml`, which runs the whole suite, or on a developer's
 machine. The app crate is no longer the "no tests of its own" shell this section
 once described — it has 239 — so widening the matrix, or moving the logic into a

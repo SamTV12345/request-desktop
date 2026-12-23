@@ -10,22 +10,28 @@ name = "rp_devtools_crypto"
 path = "src/lib.rs"
 
 [dependencies]
-rp-devtools-common = { path = "../common" }
 aes = "0.9.1"
 anyhow.workspace = true
 base64 = "0.23.0"
 bcrypt = "0.19.2"
 bip39 = "3.0.0"
 cbc = "0.2.1"
+cms = "0.2"
 des = "0.9.0"
 hmac = "0.13.0"
 jiff.workspace = true
 md-5 = "0.11.0"
+p256 = "0.14"
+p384 = "0.14"
 rand = "0.10.2"
 rc4 = "0.2.0"
-rsa = "0.9.10"
+rp-devtools-common = { path = "../common" }
+rsa = { version = "0.9.10", features = ["sha2"] }
 serde_json.workspace = true
+# The digest generation `rsa` 0.9 signs with; sha2 below is the newer one.
+sha1 = { version = "0.10", features = ["oid"] }
 sha2 = "0.11.0"
 ulid = "3.0.0"
 urlencoding = "2.1.3"
 uuid = { version = "1.24.0", features = ["v1", "v4", "v6", "v7"] }
+x509-cert = "0.2"

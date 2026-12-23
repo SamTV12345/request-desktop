@@ -93,7 +93,7 @@ pub fn label_cell(t: Theme, label: impl Into<SharedString>) -> Div {
 /// ```
 #[derive(Debug, Clone)]
 pub struct MetaRow {
-    pub label: &'static str,
+    pub label: SharedString,
     pub value: SharedString,
     /// Grey the value out, for a row whose answer is "nothing yet" or "not this
     /// time". Only the value — the label stays a label.
@@ -101,9 +101,9 @@ pub struct MetaRow {
 }
 
 impl MetaRow {
-    pub fn new(label: &'static str, value: impl Into<SharedString>) -> Self {
+    pub fn new(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
         Self {
-            label,
+            label: label.into(),
             value: value.into(),
             muted: false,
         }

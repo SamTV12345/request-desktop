@@ -5,7 +5,7 @@
 //! The displayed value is always derived from `Instant`s — never accumulated
 //! per tick — so the tick rate is a refresh rate, not the source of truth. A
 //! dropped frame or a late timer costs nothing.
-use super::{Button, Chip, Note, Tone, header};
+use super::{Button, Chip, Note, Tone, tool_header};
 use crate::i18n;
 use gpui::{Context, IntoElement, ParentElement, Styled, Task, Window, div, prelude::*};
 use rp_ui::theme::{self, FONT_MONO};
@@ -156,11 +156,7 @@ impl Render for Pane {
             .gap(space::S4)
             .size_full()
             .p(space::S4)
-            .child(header(
-                t,
-                "Chronometer",
-                i18n::text(cx, "description-chronometer"),
-            ))
+            .child(tool_header(t, "chronometer", cx))
             .child(
                 div()
                     .flex()

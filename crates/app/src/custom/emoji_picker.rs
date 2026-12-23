@@ -24,7 +24,7 @@ use rp_ui::icon::icon_tinted;
 use rp_ui::theme::{self, FONT_MONO, Theme};
 use rp_ui::tokens::{control, radius, size, space, text};
 
-use super::{Note, NoteKind, header};
+use super::{Note, NoteKind, tool_header};
 use crate::i18n;
 use gpui::{
     ClipboardItem, Context, Entity, Pixels, SharedString, WeakEntity, Window, canvas, div,
@@ -304,11 +304,7 @@ impl Render for Pane {
             .size_full()
             .p(space::S4)
             .overflow_hidden()
-            .child(header(
-                t,
-                "Emoji picker",
-                i18n::text(cx, "description-emoji"),
-            ))
+            .child(tool_header(t, "emoji-picker", cx))
             .child(
                 div()
                     .flex()

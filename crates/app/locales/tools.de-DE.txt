@@ -1,0 +1,470 @@
+# Tool names and descriptions: id | name | description
+ai-prompt-splitter|KI-Prompt aufteilen|Einen langen Text in nummerierte Teile schneiden, jeweils mit dem Hinweis, auf den Rest zu warten.
+ascii-text-drawer|ASCII-Schriftzug|Text als ASCII-Art in der eingebauten Blockschrift zeichnen.
+base64-file-converter|Base64-Datei-Umwandler|Eine Datei in Base64 umwandeln und wieder zurück.
+base64-string-converter|Base64-Text kodieren/dekodieren|Text als Base64 kodieren oder Base64 wieder in Text zurückwandeln.
+basic-auth-generator|Basic-Auth-Header|Aus Benutzername und Passwort einen Basic-Authentication-Header bauen.
+bcrypt|Bcrypt|Text mit bcrypt hashen oder gegen einen bcrypt-Hash prüfen.
+benchmark-builder|Laufzeiten vergleichen|Laufzeiten mehrerer Aufgaben vergleichen: Mittelwert, Median, Minimum, Maximum und Varianz.
+bip39-generator|BIP39-Wortfolge|Zwischen BIP39-Entropie (Seed) und der englischen Wortfolge umrechnen.
+cidr-to-ip-range|CIDR zu IP-Bereich|Erste und letzte Adresse eines CIDR-Blocks und wie viele er enthält. IPv4 und IPv6.
+crc-calculator|CRC-Prüfsumme|CRC-32, CRC-32C und CRC-16 eines Textes berechnen.
+camera-recorder|Kamera-Aufnahme|Mit der Webcam ein Foto oder Video aufnehmen.
+case-converter|Schreibweisen|Einen Text auf einmal in camelCase, snake_case, kebab-case und allen anderen Schreibweisen zeigen.
+chmod-calculator|Chmod-Rechner|Unix-Dateirechte zwischen oktaler und symbolischer Form umrechnen.
+chronometer|Stoppuhr|Die Dauer einer Tätigkeit mit einer einfachen Stoppuhr messen.
+color-converter|Farben umrechnen|Eine Farbe zwischen hex, rgb, hsl, hwb, lch, cmyk und CSS-Namen umrechnen, mit WCAG-Kontrast.
+conventional-commits-cheatsheet|Conventional Commits – Spickzettel|Commit-Typen, Breaking Changes und Footer auf einer Seite.
+crontab-generator|Crontab-Helfer|Einen Cron-Ausdruck prüfen, in Worten beschreiben und die nächsten Termine zeigen.
+data-storage-unit-converter|Speichereinheiten|Byte, kB und KiB, Bit und Byte – alle Einheiten zugleich, damit der Faktor 8 sichtbar ist.
+date-duration-calculator|Datumsrechner|Abstand zweier Daten in Tagen, Wochen, Monaten und Arbeitstagen, dazu Startdatum plus Dauer.
+date-time-converter|Datum und Uhrzeit umwandeln|Datum und Uhrzeit zwischen ISO 8601, ISO 9075, RFC 3339, RFC 7231, Unix, UTC, Mongo ObjectID und Excel umwandeln.
+device-information|Geräteinformationen|Angaben zu diesem Gerät: System, Fenster, Pfade und Umgebung.
+dice-roller|Würfel|Übliche Würfelnotation auswerten – 2d6+3, 1d20, 4d6kh3 – mit Bereich und Erwartungswert.
+docker-run-to-docker-compose-converter|Docker run zu Docker Compose|Einen docker-run-Befehl in die passende Compose-Datei umwandeln.
+eta-calculator|Restzeit-Rechner|Aus der Geschwindigkeit einer Aufgabe Dauer und Ende abschätzen.
+email-normalizer|E-Mail-Adressen vereinheitlichen|E-Mail-Adressen in eine einheitliche Form bringen, um sie zu vergleichen und Doppelte zu finden.
+emoji-picker|Emoji-Auswahl|Emojis kopieren, samt Unicode-Escape und Codepunkt.
+url-encoder|URL kodieren/dekodieren|Text prozentkodieren (URL-Encoding) oder wieder dekodieren.
+encryption|Text ver-/entschlüsseln|Text mit AES, TripleDES oder RC4 ver- und entschlüsseln (kompatibel zu crypto-js).
+html-entities|HTML-Entitäten|HTML-Sonderzeichen (<, >, &, " und ') maskieren oder zurückwandeln.
+fake-data-generator|Testdaten|Glaubwürdige Personen – Namen, E-Mails, Telefonnummern, Adressen – als JSON, CSV, SQL oder Text.
+floating-point-converter|Gleitkommazahlen|Die IEEE-754-Bits einer Zahl in beide Richtungen – Vorzeichen, Exponent, Mantisse, Rundungsfehler.
+folder-tree-diagram|Ordnerbaum|Eine eingerückte Liste oder eine Liste von Pfaden als Baum für die README zeichnen.
+geo-distance-computer|Entfernung zweier Orte|Großkreisentfernung und Kurs zwischen zwei Koordinaten.
+git-memo|Git – Spickzettel|Schneller Zugriff auf die häufigsten Git-Befehle.
+gzip-string-converter|Gzip für Text|Text mit Gzip packen und als Base64 ausgeben – und wieder entpacken.
+har-sanitizer|HAR bereinigen|Cookies, Auth-Header und Token aus einer HAR-Datei entfernen, bevor du sie weitergibst.
+hotp-generator|HOTP-Codes|Zählerbasierte Einmalpasswörter (RFC 4226) aus einem Base32-Geheimnis erzeugen.
+html-wysiwyg-editor|HTML-Editor (WYSIWYG)|Formatierten Text schreiben und den HTML-Quelltext dazu erhalten.
+http-status-codes|HTTP-Statuscodes|Alle HTTP-Statuscodes mit Name und Bedeutung.
+hdd-size-calculator|Festplattengröße|Warum eine 1-TB-Platte mit 931 GiB erscheint: dezimale gegen binäre Einheiten, plus Verwaltungsdaten des Dateisystems.
+hash-text|Text hashen|Text mit MD5, SHA1, SHA2, SHA3 (Keccak) und RIPEMD160 hashen.
+hmac-generator|HMAC berechnen|Den Hash-basierten Nachrichtenauthentifizierungscode (HMAC) eines Textes berechnen.
+htpasswd-generator|Htpasswd-Eintrag|Einen .htpasswd-Eintrag für Basic Auth erstellen oder ein Passwort dagegen prüfen.
+iban-validator-and-parser|IBAN prüfen|IBANs auf Gültigkeit prüfen und in ihre Bestandteile zerlegen.
+ip-range-to-cidr|IP-Bereich zu CIDR|Die kleinste Menge von CIDR-Blöcken, die einen Adressbereich abdeckt.
+ipv4-address-converter|IPv4-Adresse umrechnen|Eine IP-Adresse dezimal, binär, hexadezimal und als IPv6-Form zeigen.
+ipv4-range-expander|IPv4-Bereich erweitern|Zu Start- und Endadresse das kleinste CIDR berechnen, das den Bereich enthält.
+ipv4-subnet-calculator|IPv4-Subnetzrechner|Einen IPv4-CIDR-Block zerlegen und alle Angaben zum Subnetz zeigen.
+ipv6-ula-generator|IPv6-ULA|Aus einer MAC-Adresse eine zufällige lokale IPv6-Adresse nach RFC 4193 erzeugen.
+ipv6-address-converter|IPv6-Adresse umrechnen|Gekürzt, ausgeschrieben, als Zahl, hexadezimal und als ip6.arpa-Name.
+ipv6-subnet-calculator|IPv6-Subnetzrechner|Präfix, Bereich, Netzmaske und wie viele /64 ein IPv6-Block enthält.
+integer-base-converter|Zahlensysteme|Eine beliebig große Ganzzahl zur Basis 2, 8, 10, 16, 64 und einer eigenen zeigen.
+integers-to-ip|Ganzzahl zu IP und zurück|Die 32- oder 128-Bit-Zahl hinter einer Adresse – für Datenbankspalten und Mitschnitte.
+ip-in-cidr|Liegt die IP in diesem Netz?|Eine Adresse gegen eine Liste von CIDR-Blöcken prüfen – Freigaben, VPC-Bereiche, Firewallregeln.
+json-diff|JSON vergleichen|Zwei JSON-Dokumente als Unified Diff vergleichen.
+json-escape-unescape|JSON-Text maskieren|Text in ein JSON-String-Literal wandeln und ein solches wieder als Text lesen.
+json-minify|JSON verkleinern|Alle unnötigen Leerzeichen aus einem JSON-Dokument entfernen.
+json-viewer|JSON formatieren und prüfen|JSON formatieren und prüfen; als Text eingebettetes JSON wird aufgelöst.
+json-size-analyzer|JSON-Größe untersuchen|Welcher Schlüssel die Daten groß macht: Größe je Element, die größten zuerst.
+json-to-csv|JSON zu CSV|Ein JSON-Array aus Objekten in CSV umwandeln.
+json-to-schema|JSON zu JSON Schema|Aus einem Beispieldokument ein JSON Schema (Draft 07) ableiten.
+json-to-toml|JSON zu TOML|JSON in TOML umwandeln.
+json-to-xml|JSON zu XML|JSON in XML umwandeln (Kompaktform von xml-js).
+json-to-yaml-converter|JSON zu YAML|JSON in YAML umwandeln.
+json-to-types|JSON zu Typdefinitionen|Aus einem JSON-Beispiel Typen für TypeScript, Go, Rust, Java, C# oder PHP erzeugen.
+jwt-generator|JWT erzeugen|Daten mit einem HMAC-Geheimnis zu einem JSON Web Token signieren.
+jwt-parser|JWT lesen|Header und Inhalt eines JSON Web Tokens dekodieren.
+keycode-info|Tasten-Info|Name und Zusatztasten einer gedrückten Taste zeigen.
+list-comparison|Listen vergleichen|Zwei Listen rein, Unterschiede, Schnittmenge, Vereinigung und Doppelte raus.
+list-converter|Listen umwandeln|Die Zeilen einer Liste trennen, verbinden, sortieren, entdoppeln und ergänzen.
+lorem-ipsum-generator|Lorem ipsum|Blindtext erzeugen, um das Aussehen eines Dokuments zu zeigen.
+luhn-checker|Luhn-Prüfung|Kartennummern, IMEIs und alles andere mit Luhn-Prüfziffer prüfen.
+mac-address-converter|MAC-Adresse umwandeln|Alle Schreibweisen einer MAC-Adresse – Doppelpunkt, Bindestrich, Cisco – dazu EUI-64 und Link-Local-Adresse.
+mac-address-generator|MAC-Adressen erzeugen|Zufällige MAC-Adressen erzeugen, auf Wunsch mit festem Herstellerpräfix.
+mac-address-lookup|MAC-Hersteller suchen|Den Hersteller eines Netzwerkgeräts anhand seiner MAC-Adresse finden.
+mime-encoder-decoder|MIME kodieren/dekodieren|Quoted-Printable und Encoded-Words nach RFC 2047 – die beiden Formate, aus denen Mail-Header bestehen.
+markdown-table-generator|Markdown-Tabelle|CSV oder TSV rein, eine ausgerichtete Markdown-Tabelle raus.
+markdown-toc-generator|Markdown-Inhaltsverzeichnis|Aus den Überschriften ein verlinktes Inhaltsverzeichnis nach den Ankerregeln von GitHub.
+markdown-to-html|Markdown zu HTML|Markdown (mit Tabellen, Aufgabenlisten und Fußnoten) in HTML umwandeln.
+math-evaluator|Formelrechner|Mathematische Ausdrücke mit Funktionen wie sqrt, cos, sin und abs ausrechnen.
+mime-types|MIME-Typen|Dateiendungen in MIME-Typen übersetzen und umgekehrt.
+objectid-generator-and-parser|Mongo-ObjectId|Eine ObjectId erzeugen oder aus einer den Zeitstempel lesen.
+morse-converter|Morsecode|Text in Morsezeichen und zurück, nach ITU, mit `/` zwischen Wörtern.
+nanoid-generator|Nano ID|URL-taugliche, kollisionssichere IDs – kürzer als eine UUID, genauso sicher.
+numeronym-generator|Numeronyme|Ein Numeronym kürzt ein Wort durch die Zahl seiner inneren Buchstaben ab, z. B. i18n.
+otp-code-generator-and-validator|OTP-Codes erzeugen und prüfen|Zeitbasierte Einmalpasswörter (TOTP) aus einem Base32-Geheimnis erzeugen und prüfen.
+meta-tag-generator|Open-Graph-Metadaten|Open-Graph- und Social-Media-Tags für deine Webseite erzeugen.
+safelink-decoder|Outlook-Safelinks dekodieren|Den echten Link hinter einem Outlook-SafeLink zeigen.
+pdf-signature-checker|PDF-Signaturen prüfen|Die digitalen Signaturen in einer PDF-Datei prüfen.
+pin-code-generator|PIN-Codes|Zufällige Ziffern-PINs, auf Wunsch ohne doppelte Ziffern.
+passphrase-generator|Passphrasen|Passphrasen nach Diceware-Art aus der BIP-39-Wortliste – lang und trotzdem merkbar.
+password-strength-analyser|Passwortstärke|Die Entropie eines Passworts abschätzen und wie lange das Knacken dauert.
+percentage-calculator|Prozentrechner|Prozentwerte, Verhältnisse und prozentuale Änderungen berechnen.
+phone-parser-and-formatter|Telefonnummern|Eine Telefonnummer prüfen und formatieren: Ländervorwahl, nationale Nummer und E.164.
+port-info-search|Ports nachschlagen|Welcher Dienst hinter einem Port steckt und welchen Port ein Dienst nutzt.
+punycode-converter|Punycode|Domainnamen mit Umlauten in die ASCII-Form für das DNS umwandeln und zurück.
+qr-code-generator|QR-Code|Einen QR-Code für eine URL oder einen Text in eigenen Farben erzeugen.
+raid-calculator|RAID-Rechner|Nutzbare Kapazität, Verlust und Ausfallsicherheit eines RAID-Verbunds.
+rsa-encryption|RSA-Verschlüsselung|Eine Nachricht mit einem öffentlichen RSA-Schlüssel verschlüsseln oder mit dem privaten entschlüsseln.
+rsa-key-pair-generator|RSA-Schlüsselpaar|Ein neues RSA-Schlüsselpaar erzeugen, als PKCS#8 oder PKCS#1, dazu OpenSSH.
+random-port-generator|Zufällige Ports|Zufällige Portnummern außerhalb der bekannten Ports (0–1023) erzeugen.
+regex-memo|Regex – Spickzettel|Spickzettel für reguläre Ausdrücke.
+regex-tester|Regex testen|Reguläre Ausdrücke an einem Beispieltext ausprobieren.
+roman-numeral-converter|Römische Zahlen|Zwischen arabischen (1–3999) und römischen Zahlen umrechnen.
+sla-computer|SLA-Rechner|Wie viel Ausfallzeit ein Verfügbarkeitswert tatsächlich erlaubt.
+sql-prettify|SQL formatieren|Eine SQL-Abfrage einrücken und Schlüsselwörter einheitlich schreiben.
+svg-placeholder-generator|SVG-Platzhalter|SVG-Bilder als Platzhalter für deine Anwendungen erzeugen.
+sensitive-data-masker|Sensible Daten schwärzen|Token, Schlüssel, Karten, E-Mails und IPs in einem Log schwärzen, bevor du es irgendwo einfügst.
+sharepoint-url-decoder|SharePoint-Links dekodieren|Einen SharePoint- oder OneDrive-Link auflösen: die doppelt kodierten Pfade id, sourcedoc und RootFolder im Klartext.
+slugify-string|Slug erzeugen|Einen Text für URLs, Dateinamen und IDs tauglich machen.
+smart-text-replacer|Suchen und Ersetzen|Suchen und ersetzen mit oder ohne Regex, Zeilenenden inklusive.
+snowflake-id-parser|Snowflake-ID zerlegen|Eine Snowflake von Twitter, Discord oder Instagram in Zeit, Worker und Sequenz zerlegen.
+stacktrace-formatter|Stacktrace formatieren|Einen Stacktrace, der als eine Zeile JSON-Log ankam, wieder lesbar einrücken.
+string-obfuscator|Text verschleiern|Von einem Text nur die ersten und letzten Zeichen stehen lassen.
+subnet-exclude-calculator|Subnetze ausschließen|Ein Netz ohne die ausgeschnittenen Blöcke, in möglichst wenigen CIDRs.
+toml-to-json|TOML zu JSON|TOML in JSON umwandeln.
+toml-to-yaml|TOML zu YAML|TOML in YAML umwandeln.
+ttl-calculator|TTL-Rechner|Sekunden in eine lesbare Dauer und zurück, für DNS-TTLs, Cache-Header und max-age.
+temperature-converter|Temperatur|Zwischen Kelvin, Celsius, Fahrenheit, Rankine, Delisle, Newton, Réaumur und Rømer umrechnen.
+text-diff|Texte vergleichen|Zwei Texte vergleichen und die Unterschiede zeigen.
+text-statistics|Textstatistik|Zeichen, Wörter, Sätze, Lesezeit und Größe eines Textes.
+text-to-binary|Text zu Binär|Text in binäre und hexadezimale UTF-8-Oktette umwandeln und zurück.
+text-to-nato-alphabet|NATO-Alphabet|Text zum Buchstabieren in das NATO-Alphabet übertragen.
+text-to-unicode|Text zu Unicode|Text in Unicode-Entitäten und -Escapes umwandeln und zurück.
+hex-base64-converter|Text, Hex und Base64|Ein Wert in drei Schreibweisen: fülle Text, Hex oder Base64 aus.
+token-generator|Token erzeugen|Einen zufälligen Token aus den gewählten Zeichen erzeugen.
+ulid-generator|ULID|Sortierbare, lexikografisch geordnete ULIDs erzeugen.
+url-cleaner|URL säubern|utm_*, fbclid, gclid und andere Tracking-Parameter aus einem Link entfernen und zeigen, was weg ist.
+url-defanger|URL entschärfen|Eine URL, IP oder E-Mail so umschreiben, dass sie gefahrlos in ein Ticket passt – und zurück.
+url-parser|URL zerlegen|Eine URL in ihre Teile zerlegen (Protokoll, Host, Parameter, Port, Benutzername, Passwort …).
+url-text-fragment-generator|Link auf einen Textabschnitt|Mit #:~:text= auf einen Satz statt auf eine Seite verlinken und solche Links wieder lesen.
+utm-url-generator|UTM-Kampagnenlink|Aus Quelle, Medium, Kampagne, Begriff und Inhalt einen Kampagnenlink bauen; vorhandene Parameter bleiben erhalten.
+uuid-generator|UUID|UUIDs der Versionen NIL, v1, v3, v4, v5, v6 oder v7 erzeugen.
+user-agent-parser|User-Agent zerlegen|Browser, Engine, System und Gerät aus einem User-Agent lesen.
+week-numbers-converter|Kalenderwochen|ISO-Kalenderwoche, Wochenanfang und -ende, Tag im Jahr und Quartal zu einem Datum.
+wifi-qr-code-generator|WLAN-QR-Code|Einen QR-Code erzeugen, der ein Gerät direkt mit dem WLAN verbindet.
+xml-formatter|XML formatieren|Ein XML-Dokument einrücken und Syntaxfehler melden.
+xml-to-json|XML zu JSON|XML in JSON umwandeln (Kompaktform von xml-js).
+yaml-viewer|YAML formatieren und prüfen|Ein YAML-Dokument formatieren und prüfen.
+yaml-to-json-converter|YAML zu JSON|YAML in JSON umwandeln.
+yaml-to-toml|YAML zu TOML|YAML in TOML umwandeln.
+curl-to-http|cURL zu .http-Anfrage|Einfügen, was der Browser kopiert hat, und eine Anfrage für eine .http-Datei erhalten.
+
+# Field labels and options: English => German. What is not here is the same in both.
+Ad or link variant (utm_content) => Variante der Anzeige (utm_content)
+Address => Adresse
+Advertised size => Beworbene Größe
+Algorithm => Algorithmus
+Alignment => Ausrichtung
+Alphabet (empty = A–Z, a–z, 0–9, _ and -) => Alphabet (leer = A–Z, a–z, 0–9, _ und -)
+Also split items on => Einträge zusätzlich trennen bei
+Amount of elements to consume => Anzahl der Elemente
+An IPv4 address with or without mask => Eine IPv4-Adresse mit oder ohne Maske
+Anonymous EAP identity => Anonyme EAP-Identität
+Arabic number to convert => Arabische Zahl
+As HTML => Als HTML
+Background => Hintergrund
+Background color => Hintergrundfarbe
+Base64 gzip to expand => Base64-Gzip zum Entpacken
+Base64 string to decode => Base64 zum Dekodieren
+Bcrypt cost (4-12) => Bcrypt-Aufwand (4–12)
+Binary to convert to text => Binär zu Text
+Blocks to exclude, one per line => Auszuschließende Blöcke, einer pro Zeile
+CIDR blocks, one per line => CIDR-Blöcke, einer pro Zeile
+CSV or TSV => CSV oder TSV
+Campaign medium (utm_medium) => Medium (utm_medium)
+Campaign name (utm_campaign) => Kampagne (utm_campaign)
+Campaign source (utm_source) => Quelle (utm_source)
+Capitalise each word => Jedes Wort groß beginnen
+Case sensitive => Groß-/Kleinschreibung beachten
+Case-insensitive search (i) => Groß-/Kleinschreibung ignorieren (i)
+Character set => Zeichensatz
+Characters per part => Zeichen pro Teil
+Ciphertext to decrypt (base64) => Verschlüsselter Text (Base64)
+Collapse content => Inhalt zusammenfassen
+Color (e.g. #1ea54c) => Farbe (z. B. #1ea54c)
+Counter => Zähler
+Creator acc. => Konto des Autors
+Cron expression => Cron-Ausdruck
+Custom output base => Eigene Ausgabebasis
+Custom text => Eigener Text
+Date (YYYY-MM-DD, blank = today) => Datum (JJJJ-MM-TT, leer = heute)
+Date string => Datum
+Decode URL safe => URL-sicher dekodieren
+Defanged indicators => Entschärfte Adressen
+Default country for numbers without + (DE or 49) => Land für Nummern ohne + (DE oder 49)
+Delimiter => Trennzeichen
+Description => Beschreibung
+Dice expressions, one per line => Würfe, einer pro Zeile
+Digest encoding => Kodierung des Hashes
+Digits => Stellen
+Disk size unit => Einheit der Größe
+Drop request and response bodies => Inhalte von Anfragen und Antworten entfernen
+Duration to add to the start date => Dauer ab dem Startdatum
+EAP identity (WPA2-EAP only) => EAP-Identität (nur WPA2-EAP)
+EAP method (WPA2-EAP only) => EAP-Methode (nur WPA2-EAP)
+EAP phase 2 method (WPA2-EAP only) => EAP-Phase-2-Methode (nur WPA2-EAP)
+Encode URL safe => URL-sicher kodieren
+Encryption algorithm (decrypt) => Verfahren (entschlüsseln)
+Encryption algorithm (encrypt) => Verfahren (verschlüsseln)
+Encryption method => Verschlüsselung
+End address => Endadresse
+End date, YYYY-MM-DD (optionally with a time) => Enddatum, JJJJ-MM-TT (auf Wunsch mit Uhrzeit)
+Entropy (hex, empty = random) => Entropie (hex, leer = zufällig)
+Epoch => Epoche
+Error resistance => Fehlerkorrektur
+Exclude characters => Zeichen ausschließen
+Existing .htpasswd line => Vorhandene .htpasswd-Zeile
+File extension (ex: pdf) => Dateiendung (z. B. pdf)
+Filesystem => Dateisystem
+Find => Suchen
+First address => Erste Adresse
+Font => Schrift
+Font size (px) => Schriftgröße (px)
+Foreground color => Vordergrundfarbe
+From heading level => Ab Überschriftenebene
+Generate => Erzeugen
+Global search (g) => Alle Treffer (g)
+Group (g) execute (1) => Gruppe (g) ausführen (1)
+Group (g) read (4) => Gruppe (g) lesen (4)
+Group (g) write (2) => Gruppe (g) schreiben (2)
+HAR file => HAR-Datei
+Hashing function => Hashfunktion
+Height => Höhe
+Height (px) => Höhe (px)
+Hexadecimal => Hexadezimal
+Hidden SSID => Verstecktes Netz
+How many => Anzahl
+IBAN to validate and parse => IBAN
+IPv6 CIDR => IPv6-CIDR
+IPv6 address => IPv6-Adresse
+IV, blank to derive one (decrypt) => IV, leer = ableiten (entschlüsseln)
+IV, blank to derive one (encrypt) => IV, leer = ableiten (verschlüsseln)
+Image alt => Alternativtext des Bildes
+Image url => Bild-URL
+Indent size => Einrückung
+Indented list, or one path per line => Eingerückte Liste oder ein Pfad pro Zeile
+Input base => Eingabebasis
+Input format => Eingabeformat
+Input number (0x, 0b, 0o, # or trailing h win over the base below) => Zahl (0x, 0b, 0o, # oder h am Ende gehen der Basis unten vor)
+Integer or IP address => Ganzzahl oder IP-Adresse
+Item prefix => Vor jeden Eintrag
+Item suffix => Hinter jeden Eintrag
+JSON array => JSON-Array
+JSON string to unescape => JSON-Text zum Zurückwandeln
+JWT to decode => JWT
+Keep first => Vorne behalten
+Keep last => Hinten behalten
+Keep line breaks => Zeilenumbrüche behalten
+Keep spaces => Leerzeichen behalten
+Key and IV encoding (decrypt) => Kodierung von Schlüssel und IV (entschlüsseln)
+Key and IV encoding (encrypt) => Kodierung von Schlüssel und IV (verschlüsseln)
+Key size (bits) => Schlüssellänge (Bit)
+Keyword case => Schreibweise der Schlüsselwörter
+Landing page URL => URL der Zielseite
+Language => Sprache
+Last address => Letzte Adresse
+Latitude A => Breitengrad A
+Latitude B => Breitengrad B
+Left JSON => Linkes JSON
+Length => Länge
+Line breaks => Zeilenumbrüche
+List (one item per line) => Liste (ein Eintrag pro Zeile)
+List A => Liste A
+List B => Liste B
+List prefix => Vor die Liste
+List suffix => Hinter die Liste
+Live indicators => Echte Adressen
+Locale => Region
+Long text => Langer Text
+Longitude A => Längengrad A
+Longitude B => Längengrad B
+Lowercase => Kleinbuchstaben
+MAC address => MAC-Adresse
+MAC address prefix => Präfix der MAC-Adresse
+Mask character => Ersatzzeichen
+Math expression (e.g. 2*sqrt(6)) => Ausdruck (z. B. 2*sqrt(6))
+Message to encrypt => Nachricht zum Verschlüsseln
+Mime type (ex: application/pdf) => MIME-Typ (z. B. application/pdf)
+Mnemonic (overrides entropy) => Wortfolge (geht der Entropie vor)
+Modified text => Geänderter Text
+Morse code => Morsezeichen
+Multiline (m) => Mehrzeilig (m)
+Namespace (v3/v5) => Namensraum (v3/v5)
+Network => Netz
+Networks, one per line => Netze, eines pro Zeile
+No repeated digit => Keine doppelten Ziffern
+Number of disks => Anzahl der Platten
+Number, or 0x… bits => Zahl oder Bits als 0x…
+Numbers => Ziffern
+ObjectId to decode => ObjectId zum Lesen
+Octet separator => Trennzeichen der Oktette
+One number per line => Eine Nummer pro Zeile
+One suite per line: `Suite name: 5, 10, 12` => Eine Reihe pro Zeile: `Name: 5, 10, 12`
+Original text => Ursprünglicher Text
+Output => Ausgabe
+Output encoding => Kodierung der Ausgabe
+Owner (u) execute (1) => Besitzer (u) ausführen (1)
+Owner (u) read (4) => Besitzer (u) lesen (4)
+Owner (u) write (2) => Besitzer (u) schreiben (2)
+PEM format => PEM-Format
+Page URL => URL der Seite
+Page type => Art der Seite
+Paid keyword (utm_term) => Bezahlter Suchbegriff (utm_term)
+Paragraphs => Absätze
+Password => Passwort
+Password (ignored for `nopass`) => Passwort (bei offenem Netz ignoriert)
+Password to check against it => Passwort zum Prüfen
+Payload (JSON) => Inhalt (JSON)
+Percentage change from => Prozentuale Änderung von
+Phone number => Telefonnummer
+Plain text to compute the hash => Text für den Hash
+Private key (PEM) => Privater Schlüssel (PEM)
+Public (o) execute (1) => Andere (o) ausführen (1)
+Public (o) read (4) => Andere (o) lesen (4)
+Public (o) write (2) => Andere (o) schreiben (2)
+Public key (PEM) => Öffentlicher Schlüssel (PEM)
+Quantity => Anzahl
+Quoted-printable or =?UTF-8?B?…?= => Quoted-Printable oder =?UTF-8?B?…?=
+RAID level => RAID-Level
+Raw emails to normalize (one per line) => E-Mail-Adressen (eine pro Zeile)
+Reading speed (words/minute) => Lesetempo (Wörter/Minute)
+Regular expression => Regulärer Ausdruck
+Remove duplicates => Doppelte entfernen
+Remove item prefix => Am Anfang jedes Eintrags entfernen
+Remove item suffix => Am Ende jedes Eintrags entfernen
+Replace with => Ersetzen durch
+Reveal last N characters => Letzte N Zeichen zeigen
+Reverse list => Liste umdrehen
+Right JSON => Rechtes JSON
+Roman number to convert => Römische Zahl
+Root type name => Name des obersten Typs
+SQL query => SQL-Abfrage
+SSID => Netzwerkname (SSID)
+Salt count => Runden
+Sample JSON => JSON-Beispiel
+Scale => Skala
+Search a code, name or description => Code, Name oder Beschreibung suchen
+Search a port, service or description => Port, Dienst oder Beschreibung suchen
+Search emojis => Emojis suchen
+Seconds => Sekunden
+Secret => Geheimnis
+Secret (base32) => Geheimnis (Base32)
+Secret key => Geheimer Schlüssel
+Secret key encoding => Kodierung des Schlüssels
+Sentences per paragraph => Sätze pro Absatz
+Separator => Trennzeichen
+SharePoint or OneDrive link => Link von SharePoint oder OneDrive
+Singleline: . matches newlines (s) => Einzeilig: . trifft auch Zeilenumbrüche (s)
+Site account => Konto der Webseite
+Size of one disk => Größe einer Platte
+Sort => Sortieren
+Sort keys => Schlüssel sortieren
+Sprinkle in a number => Eine Zahl einstreuen
+Stack trace => Stacktrace
+Start address => Startadresse
+Start date, YYYY-MM-DD (blank = today) => Startdatum, JJJJ-MM-TT (leer = heute)
+Start with the classic first sentence => Mit dem klassischen ersten Satz beginnen
+String to encode => Text zum Kodieren
+String to obfuscate => Text zum Verschleiern
+Symbols => Sonderzeichen
+Target language => Zielsprache
+Temperature => Temperatur
+Text color => Textfarbe
+Text or URL => Text oder URL
+Text to compress => Text zum Packen
+Text to convert to binary => Text zu Binär
+Text to convert to unicode => Text zu Unicode
+Text to escape => Text zum Maskieren
+Text to link to => Text, auf den verlinkt wird
+Text to match against => Text zum Durchsuchen
+The consumption started at (blank = now) => Beginn (leer = jetzt)
+The ipv4 address => IPv4-Adresse
+Time span => Zeitspanne
+Time span unit => Einheit der Zeitspanne
+Time zone (UTC, an offset like +02:00 or a name like Europe/Berlin) => Zeitzone (UTC, Abstand wie +02:00 oder Name wie Europe/Berlin)
+Timestamp in ms (empty = now) => Zeitstempel in ms (leer = jetzt)
+Title => Titel
+To heading level => Bis Überschriftenebene
+Treat as a regular expression => Als regulären Ausdruck behandeln
+Trim items => Leerraum um Einträge entfernen
+Twitter card type => Art der Twitter Card
+URL to clean => URL zum Säubern
+URL with a text fragment to read => URL mit Textfragment
+UUID version => UUID-Version
+Unicode to convert to text => Unicode zu Text
+Unit => Einheit
+Unit (e.g. ms) => Einheit (z. B. ms)
+Units consumed per time span => Elemente pro Zeitspanne
+Uppercase => Großbuchstaben
+Uptime % => Verfügbarkeit %
+Use exact size => Genaue Größe verwenden
+User agent string => User-Agent
+Username => Benutzername
+Value => Wert
+What is X% … => Wie viel sind X % …
+Width => Breite
+Width (px) => Breite (px)
+Words per passphrase => Wörter pro Passphrase
+Words per sentence => Wörter pro Satz
+Written duration => Geschriebene Dauer
+X is what percent … => X ist wie viel Prozent …
+Your SafeLink url => SafeLink
+Your docker run command => docker-run-Befehl
+Your encoded string => Kodierter Text
+Your encrypted text (decrypt) => Verschlüsselter Text (entschlüsseln)
+Your escaped string => Maskierter Text
+Your hash (compare) => Hash (vergleichen)
+Your secret key (decrypt) => Geheimer Schlüssel (entschlüsseln)
+Your secret key (encrypt) => Geheimer Schlüssel (verschlüsseln)
+Your string => Text
+Your string (compare) => Text (vergleichen)
+Your string to slugify => Text
+Your text => Text
+Your text (encrypt) => Text (verschlüsseln)
+Your text to hash => Text zum Hashen
+Your url to parse => URL
+Your word(s) => Wort oder Wörter
+`+` for space (form encoding) => `+` für Leerzeichen (Formular-Kodierung)
+cURL command => cURL-Befehl
+… of Y (is what percent) => … von Y (wie viel Prozent)
+… of Y (percent of) => … von Y (Prozent von)
+… to => … auf
+…or type it: 755, 4755, rwxr-xr-x, u=rwx,go=rx => …oder eintippen: 755, 4755, rwxr-xr-x, u=rwx,go=rx
+Ascending => Aufsteigend
+Auto => Automatisch
+Bin => Binär
+CR (classic Mac) => CR (altes Mac OS)
+Center => Zentriert
+Comma => Komma
+Descending => Absteigend
+Do not sort => Nicht sortieren
+Join lines => Zeilen verbinden
+Keep => Behalten
+Left => Links
+None => Ohne
+Pipe => Senkrechter Strich
+Raw => Roh
+Right => Rechts
+Semicolon => Semikolon
+Strip blank lines => Leerzeilen entfernen
+Tab => Tabulator
+auto => automatisch
+cyrillic => Kyrillisch
+days => Tage
+german => Deutsch
+greek => Griechisch
+high => hoch
+hours => Stunden
+latin => Latein
+low => niedrig
+lower => klein
+medium => mittel
+milliseconds => Millisekunden
+minutes => Minuten
+none => ohne
+nopass => offen
+preserve => beibehalten
+quartile => erhöht
+seconds => Sekunden
+upper => groß
+celsius => Celsius
+delisle => Delisle
+fahrenheit => Fahrenheit
+kelvin => Kelvin
+newton => Newton
+rankine => Rankine
+reaumur => Réaumur
+romer => Rømer

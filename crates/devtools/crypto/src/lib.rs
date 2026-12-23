@@ -39,6 +39,7 @@ pub(crate) use {
 
 /// Reached for by name from `crates/app`'s bespoke panes.
 pub use bcrypt::{bcrypt_hash_with_rounds, bcrypt_verify};
+pub use pdf_signature_checker::{PdfSignature, Verdict, pdf_signatures};
 
 /// Every tool in this crate, in registry order.
 pub static TOOLS: &[&Tool] = &[
