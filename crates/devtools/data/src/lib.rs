@@ -29,6 +29,7 @@ mod json_to_xml;
 mod json_to_yaml_converter;
 mod json_viewer;
 mod list_converter;
+mod lossless;
 mod markdown_to_html;
 mod markdown_toc_generator;
 mod roman_numeral_converter;

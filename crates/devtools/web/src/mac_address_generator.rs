@@ -27,7 +27,19 @@ pub(crate) fn split_prefix(prefix: &str) -> Vec<String> {
 
 pub(crate) fn mac_address_generator(args: &Args) -> Result<String> {
     let t = tool("mac-address-generator");
-    let prefix = split_prefix(arg(args, t, "prefix").trim());
+    let raw = arg(args, t, "prefix").trim();
+    // Anything else used to be dropped without a word, and the address came out
+    // with a prefix nobody asked for.
+    if let Some(c) = raw
+        .chars()
+        .find(|c| !c.is_ascii_hexdigit() && !matches!(c, ':' | '-' | '.' | ' '))
+    {
+        bail!("{c:?} is not a hexadecimal digit");
+    }
+    let prefix = split_prefix(raw);
+    if let Some(group) = prefix.iter().find(|g| g.len() > 2) {
+        bail!("{group:?} is longer than one byte");
+    }
     if prefix.len() > 6 {
         bail!("prefix is longer than a MAC address");
     }
@@ -41,6 +53,13 @@ pub(crate) fn mac_address_generator(args: &Args) -> Result<String> {
     let mut out = String::new();
     for _ in 0..count {
         let mut bytes = prefix.clone();
+        if bytes.is_empty() {
+            // Locally administered and unicast: an address no vendor owns, and
+            // one an interface can have. Half of all random bytes would make a
+            // multicast address, which none can.
+            let first = rand::random_range(0..=255u8) & !1 | 2;
+            bytes.push(format!("{first:02x}"));
+        }
         while bytes.len() < 6 {
             bytes.push(format!("{:02x}", rand::random_range(0..=255u8)));
         }
@@ -72,3 +91,30 @@ pub static TOOL: Tool = Tool {
     kind: Kind::Pure,
     run: mac_address_generator,
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+
+    #[test]
+    fn without_a_prefix_the_address_is_local_and_unicast() {
+        let out = run(
+            "mac-address-generator",
+            &[("quantity", "100"), ("prefix", "")],
+        )
+        .unwrap();
+        for mac in out.lines() {
+            let first = u8::from_str_radix(&mac[..2], 16).unwrap();
+            assert_eq!(first & 0b11, 0b10, "{mac}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_that_is_none_is_refused() {
+        for prefix in ["ZZ", "123:4", "00:11:22:33:44:55:66"] {
+            assert!(run("mac-address-generator", &[("prefix", prefix)]).is_err());
+        }
+        // Cisco's notation groups by four digits.
+        assert!(run("mac-address-generator", &[("prefix", "00-1A.2B")]).is_ok());
+    }
+}

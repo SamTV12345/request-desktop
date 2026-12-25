@@ -111,7 +111,15 @@ pub(crate) fn user_agent_parser(args: &Args) -> Result<String> {
         "OS",
         Ok(format!(
             "{}{}",
-            ua_row("Name", p.map(|r| r.os), "No OS name available"),
+            // woothee names the device where the system belongs.
+            ua_row(
+                "Name",
+                p.map(|r| match r.os {
+                    "iPhone" | "iPad" | "iPod" => "iOS",
+                    other => other,
+                }),
+                "No OS name available"
+            ),
             ua_row(
                 "Version",
                 p.map(|r| r.os_version.as_ref()),

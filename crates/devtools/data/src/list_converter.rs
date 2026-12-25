@@ -14,20 +14,18 @@ pub(crate) const SORT_DESC: &str = "Descending";
 /// 1. lowercase the whole text,
 /// 2. cut it into items at line breaks,
 /// 3. cut each item further at `splitOn`, if one is given (PR #1288),
-/// 4. remove duplicates,
-/// 5. reverse,
-/// 6. sort,
-/// 7. trim each item,
-/// 8. strip `removeItemPrefix` / `removeItemSuffix` (PR #1302),
-/// 9. drop items that are now empty,
+/// 4. trim each item,
+/// 5. strip `removeItemPrefix` / `removeItemSuffix` (PR #1302),
+/// 6. drop items that are now empty,
+/// 7. remove duplicates,
+/// 8. reverse,
+/// 9. sort,
 /// 10. add the item prefix/suffix, join with the separator, wrap in the list
 ///     prefix/suffix.
 ///
-/// Steps 1–2 and 4–7 keep the order the port already had, so nothing that
-/// worked changes. The two new cutting and stripping steps sit where they are
-/// useful: splitting before deduplication (so duplicates *across* the split are
-/// caught) and stripping after trimming (so `  "a"  ` loses its padding first,
-/// and the quotes second).
+/// Everything that changes an item comes before everything that compares items:
+/// `" b"` and `"b"` are the same entry once trimmed, and as long as trimming came
+/// last they were listed twice and sorted apart.
 pub(crate) fn list_converter(args: &Args) -> Result<String> {
     let t = &TOOLS[16];
     let raw = arg(args, t, "input");
@@ -49,21 +47,6 @@ pub(crate) fn list_converter(args: &Args) -> Result<String> {
             .collect();
     }
 
-    if flag(args, t, "removeDuplicates") {
-        let mut seen = std::collections::HashSet::new();
-        parts.retain(|p| seen.insert(p.clone()));
-    }
-    if flag(args, t, "reverseList") {
-        parts.reverse();
-    }
-    match arg(args, t, "sortList") {
-        SORT_ASC => parts.sort(),
-        SORT_DESC => {
-            parts.sort();
-            parts.reverse();
-        }
-        _ => {}
-    }
     if flag(args, t, "trimItems") {
         parts = parts.iter().map(|p| p.trim().to_string()).collect();
     }
@@ -79,6 +62,21 @@ pub(crate) fn list_converter(args: &Args) -> Result<String> {
             .collect();
     }
     parts.retain(|p| !p.is_empty());
+    if flag(args, t, "removeDuplicates") {
+        let mut seen = std::collections::HashSet::new();
+        parts.retain(|p| seen.insert(p.clone()));
+    }
+    if flag(args, t, "reverseList") {
+        parts.reverse();
+    }
+    match arg(args, t, "sortList") {
+        SORT_ASC => parts.sort(),
+        SORT_DESC => {
+            parts.sort();
+            parts.reverse();
+        }
+        _ => {}
+    }
 
     let prefix = arg(args, t, "itemPrefix");
     let suffix = arg(args, t, "itemSuffix");
@@ -193,8 +191,7 @@ mod tests {
             ),
             "a|b|c"
         );
-        // Deduplication happens before trimming (step 4 before step 7), so
-        // `b` and ` b` are still two items. That order is the port's, kept.
+        // Trimmed before they are compared: `b` and ` b` are one entry.
         assert_eq!(
             ok(
                 "list-converter",
@@ -204,7 +201,7 @@ mod tests {
                     ("separator", "|")
                 ]
             ),
-            "a|b|b|c"
+            "a|b|c"
         );
         // Strip the decoration a previous run added.
         assert_eq!(

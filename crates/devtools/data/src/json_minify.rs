@@ -5,7 +5,7 @@ use crate::{Args, Category, Field, Kind, Tool};
 use anyhow::Result;
 
 pub(crate) fn json_minify(args: &Args) -> Result<String> {
-    Ok(json(args, TOOLS[6], "input")?.to_string())
+    Ok(crate::lossless::parse(crate::arg(args, TOOLS[6], "input"))?.render(0))
 }
 
 pub static TOOL: Tool = Tool {

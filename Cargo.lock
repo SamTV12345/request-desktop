@@ -5638,7 +5638,6 @@ version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64",
- "csv",
  "num-bigint 0.5.1",
  "pulldown-cmark",
  "quick-xml 0.42.0",
@@ -5676,6 +5675,7 @@ dependencies = [
  "anyhow",
  "base64",
  "croner",
+ "encoding_rs",
  "html-escape",
  "iban_validate",
  "ipnet",

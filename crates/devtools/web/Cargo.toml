@@ -10,6 +10,7 @@ name = "rp_devtools_web"
 path = "src/lib.rs"
 
 [dependencies]
+encoding_rs = "0.8.42"
 rp-devtools-common = { path = "../common" }
 anyhow.workspace = true
 base64 = "0.23.0"

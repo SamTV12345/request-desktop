@@ -93,10 +93,14 @@ impl MathParser<'_> {
         let mut v = self.unary()?;
         loop {
             let op = match self.peek() {
-                Some(c @ (b'*' | b'/' | b'%')) => c,
+                Some(c @ (b'*' | b'/' | b'%')) => {
+                    self.i += 1;
+                    c
+                }
+                // `2(3+4)`, `3pi`: what is written side by side is multiplied.
+                Some(c) if c == b'(' || c.is_ascii_alphabetic() => b'*',
                 _ => return Ok(v),
             };
-            self.i += 1;
             let r = self.unary()?;
             v = match op {
                 b'*' => v * r,
@@ -126,7 +130,10 @@ impl MathParser<'_> {
 
     /// `power := atom ('^' unary)?` — right associative, as in mathjs.
     fn power(&mut self) -> anyhow::Result<f64> {
-        let base = self.atom()?;
+        let mut base = self.atom()?;
+        while self.eat(b'!') {
+            base = factorial(base)?;
+        }
         if self.eat(b'^') {
             return Ok(base.powf(self.unary()?));
         }
@@ -156,7 +163,7 @@ impl MathParser<'_> {
             self.i += 1;
         }
         // Exponent, but only when it really is one: `2e3`, `2e-3`. A bare `2e`
-        // is a syntax error and `2exp(1)` is not an implicit multiplication.
+        // stays outside the number, so that `2exp(1)` is a product.
         if matches!(self.s.get(self.i), Some(b'e' | b'E')) {
             let mut j = self.i + 1;
             if matches!(self.s.get(j), Some(b'+' | b'-')) {
@@ -167,6 +174,9 @@ impl MathParser<'_> {
                 while matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
                     self.i += 1;
                 }
+            } else if !matches!(self.s.get(self.i + 1), Some(c) if c.is_ascii_alphanumeric()) {
+                // An exponent somebody is still typing, more likely than 2 times e.
+                anyhow::bail!("the exponent after `e` is missing");
             }
         }
         let raw = String::from_utf8_lossy(&self.s[start..self.i]);
@@ -312,7 +322,12 @@ pub(crate) fn apply_math_fn(name: &str, args: &[f64]) -> anyhow::Result<f64> {
             a0 / x * b0
         }),
         // Two-argument forms, matching the evalexpr `math::` set they replace.
-        "log" => two(f64::log),
+        // mathjs' `log(x)` is the natural one; a base comes second.
+        "log" => match args {
+            [x] => Ok(x.ln()),
+            [x, base] => Ok(x.log(*base)),
+            _ => Err(anyhow::anyhow!("`log` takes 1 or 2 arguments")),
+        },
         "pow" => two(f64::powf),
         "hypot" => two(f64::hypot),
         "atan2" => two(f64::atan2),
@@ -390,6 +405,26 @@ mod tests {
     /// Constants and the wider mathjs function set. it-tools evaluates with
     /// mathjs, so `e`, `pi` and friends must resolve — a bare name used to be
     /// rejected as "not a function", which is what a user hit with `1*5*e^2`.
+    #[test]
+    fn math_evaluator_takes_what_people_write() {
+        for (expr, want) in [
+            ("5!", 120.0),
+            ("2(3+4)", 14.0),
+            ("(1+1)(2+2)", 8.0),
+            ("2pi", std::f64::consts::TAU),
+            ("-3!", -6.0),
+            ("2*3!", 12.0),
+            ("log(e)", 1.0),
+            ("log(8, 2)", 3.0),
+            ("2sqrt(9)", 6.0),
+        ] {
+            assert!((eval_math(expr).unwrap() - want).abs() < 1e-9, "{expr}");
+        }
+        for bad in ["2 3", "!", "2.5!", "(", "2("] {
+            assert!(eval_math(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn math_evaluator_knows_mathjs_constants_and_functions() {
         let eval = |e: &str| run("math-evaluator", &[("expression", e)]).unwrap();
@@ -477,7 +512,7 @@ mod tests {
             "2e",
             "sqrt()",
             "sqrt(1,2)",
-            "log(2)",
+            "log()",
             "atan2(1)",
             "nope(1)",
             "1 2",

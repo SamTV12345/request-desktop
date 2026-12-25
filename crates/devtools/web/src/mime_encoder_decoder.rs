@@ -35,7 +35,8 @@ pub(crate) fn qp_encode(text: &str) -> String {
     out
 }
 
-pub(crate) fn qp_decode(text: &str) -> String {
+/// Decode into bytes: what they mean is for the charset to say.
+fn qp_bytes(text: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -61,7 +62,17 @@ pub(crate) fn qp_decode(text: &str) -> String {
             Err(_) => bytes.push(b'='),
         }
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    bytes
+}
+
+pub(crate) fn qp_decode(text: &str) -> String {
+    let bytes = qp_bytes(text);
+    // A mail body does not say its charset here. What is not UTF-8 is, in
+    // practice, Windows-1252: `M=FCller` from an old Outlook.
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(&bytes).0.into_owned(),
+    }
 }
 
 /// RFC 2047 `=?UTF-8?B?…?=`, used for a Subject line that is not ASCII.
@@ -72,36 +83,63 @@ fn encoded_word(text: &str) -> String {
     format!("=?UTF-8?B?{}?=", STANDARD.encode(text))
 }
 
+/// `charset`, `encoding` and what follows, of the text after a `=?`.
+fn word_head(text: &str) -> Option<(&str, &str, &str)> {
+    let (charset, rest) = text.split_once('?')?;
+    let (enc, body) = rest.split_once('?')?;
+    // A charset may carry a language: `utf-8*de`.
+    let charset = charset.split('*').next().unwrap_or(charset);
+    (enc.len() == 1 && !charset.is_empty() && !charset.contains(char::is_whitespace))
+        .then_some((charset, enc, body))
+}
+
 /// Decode every encoded-word in a header, leaving the rest of the line alone.
 pub(crate) fn decode_words(header: &str) -> String {
     let mut out = String::new();
     let mut rest = header;
+    let mut after_word = false;
     while let Some(start) = rest.find("=?") {
-        out.push_str(&rest[..start]);
-        let Some(end) = rest[start + 2..].find("?=").map(|i| start + 2 + i) else {
+        // White space between two encoded words only folds the line; it is not
+        // part of the text (RFC 2047, 6.2).
+        if !(after_word && rest[..start].trim().is_empty()) {
+            out.push_str(&rest[..start]);
+        }
+        // Past charset and encoding first: a Q payload may itself open with `=`,
+        // and `?=` right after the encoding is not the end of the word.
+        let Some((charset, enc, body)) = word_head(&rest[start + 2..]) else {
+            out.push_str("=?");
+            rest = &rest[start + 2..];
+            after_word = false;
+            continue;
+        };
+        let Some(end) = body.find("?=") else {
+            rest = &rest[start..];
             break;
         };
-        let word = &rest[start + 2..end];
-        // charset ? encoding ? payload
-        let decoded = match word.splitn(3, '?').collect::<Vec<_>>()[..] {
-            [_charset, enc, payload] if enc.eq_ignore_ascii_case("B") => STANDARD
-                .decode(payload)
-                .ok()
-                .map(|b| String::from_utf8_lossy(&b).into_owned()),
-            [_charset, enc, payload] if enc.eq_ignore_ascii_case("Q") => {
-                // Q is quoted-printable with `_` standing in for a space.
-                Some(qp_decode(&payload.replace('_', " ")))
-            }
-            _ => None,
+        let payload = &body[..end];
+        let bytes = if enc.eq_ignore_ascii_case("B") {
+            STANDARD.decode(payload).ok()
+        } else if enc.eq_ignore_ascii_case("Q") {
+            // Q is quoted-printable with `_` standing in for a space.
+            Some(qp_bytes(&payload.replace('_', " ")))
+        } else {
+            None
         };
+        // The word names its charset; an unknown name leaves the word as it is.
+        let decoded = bytes.and_then(|b| {
+            let encoding = encoding_rs::Encoding::for_label(charset.as_bytes())?;
+            Some(encoding.decode(&b).0.into_owned())
+        });
+        let whole = &rest[start..rest.len() - body.len() + end + 2];
+        rest = &body[end + 2..];
         match decoded {
             Some(text) => {
                 out.push_str(&text);
-                rest = &rest[end + 2..];
+                after_word = true;
             }
             None => {
-                out.push_str(&rest[start..end + 2]);
-                rest = &rest[end + 2..];
+                out.push_str(whole);
+                after_word = false;
             }
         }
     }
@@ -126,12 +164,15 @@ fn mime(a: &Args) -> Result<String> {
         ));
     }
     if !encoded.is_empty() {
-        // One decoder handles both: an encoded-word carries its own encoding,
-        // and anything left over is plain quoted-printable.
-        panels.push(section(
-            "Decoded",
-            Ok(format!("{}\n", qp_decode(&decode_words(encoded)))),
-        ));
+        // One or the other, never both in a row: what an encoded word says may
+        // itself contain `=C3`, and that is text by then.
+        let words = decode_words(encoded);
+        let decoded = if words == encoded {
+            qp_decode(encoded)
+        } else {
+            words
+        };
+        panels.push(section("Decoded", Ok(format!("{decoded}\n"))));
     }
     Ok(panels.join("\n\n"))
 }
@@ -162,6 +203,21 @@ pub static TOOL: Tool = Tool {
 mod tests {
     use super::*;
     use crate::testing::*;
+
+    #[test]
+    fn a_word_is_read_in_the_charset_it_names() {
+        assert_eq!(decode_words("=?ISO-8859-1?Q?M=FCller?="), "Müller");
+        assert_eq!(
+            decode_words("=?iso-8859-1?q?Gr=FC=DFe?=\r\n =?UTF-8?B?8J+Yig==?= x"),
+            "Grüße😊 x"
+        );
+        assert_eq!(decode_words("=?utf-8?Q?=C3=A4?="), "ä");
+        assert_eq!(decode_words("=?klingon?Q?a?="), "=?klingon?Q?a?=");
+        for cut in ["=?", "=?utf-8?Q?a", "a =? b", "=?a?b"] {
+            assert_eq!(decode_words(cut), cut);
+        }
+        assert_eq!(qp_decode("M=FCller"), "Müller");
+    }
 
     #[test]
     fn quoted_printable_round_trips() {

@@ -20,7 +20,7 @@ pub(crate) fn ipv4_address_converter(args: &Args) -> Result<String> {
     let ip = parse_ipv4(arg(args, tool("ipv4-address-converter"), "ip"))?;
     let n = u32::from(ip);
     Ok(format!(
-        "Decimal: {n}\nHexadecimal: {n:X}\nBinary: {n:b}\nIpv6: {}\nIpv6 (short): {}\n",
+        "Decimal: {n}\nHexadecimal: {n:08X}\nBinary: {n:032b}\nIpv6: {}\nIpv6 (short): {}\n",
         ipv4_to_ipv6(ip, "0000:0000:0000:0000:0000:ffff:"),
         ipv4_to_ipv6(ip, "::ffff:"),
     ))

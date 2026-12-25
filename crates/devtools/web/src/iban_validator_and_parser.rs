@@ -14,6 +14,26 @@ pub(crate) fn friendly_iban(iban: &str) -> String {
         .join(" ")
 }
 
+/// ISO 7064's remainder modulo 97, which is 1 for an IBAN. `None` when `raw` does
+/// not have the shape of one: country, two check digits, 11 to 30 more.
+fn iban_remainder(raw: &str) -> Option<u32> {
+    let shaped = (15..=34).contains(&raw.len())
+        && raw.is_ascii()
+        && raw[..2].chars().all(|c| c.is_ascii_uppercase())
+        && raw[2..4].chars().all(|c| c.is_ascii_digit())
+        && raw.chars().all(|c| c.is_ascii_alphanumeric());
+    if !shaped {
+        return None;
+    }
+    raw[4..]
+        .chars()
+        .chain(raw[..4].chars())
+        .try_fold(0u32, |rest, c| {
+            let v = c.to_digit(36)?;
+            Some((rest * if v < 10 { 10 } else { 100 } + v) % 97)
+        })
+}
+
 /// `isQRIBAN`: a Swiss or Liechtenstein IBAN whose institution id is a QR-IID.
 pub(crate) fn is_qr_iban(iban: &str) -> bool {
     (iban.starts_with("CH") || iban.starts_with("LI"))
@@ -39,7 +59,15 @@ pub(crate) fn iban_validator(args: &Args) -> Result<String> {
     let mut out = String::new();
     let _ = writeln!(out, "Is IBAN valid ?: {}", parsed.is_ok());
     if let Err(e) = &parsed {
-        let _ = writeln!(out, "IBAN errors: {e}");
+        let why = match iban_remainder(&raw) {
+            // The usual case, one digit mistyped, deserves to be told apart
+            // from something that is no IBAN at all.
+            Some(rest) if rest != 1 => {
+                "the check digits do not match — a digit is wrong or two are swapped".to_string()
+            }
+            _ => e.to_string(),
+        };
+        let _ = writeln!(out, "IBAN errors: {why}");
     }
     let _ = writeln!(out, "Is IBAN a QR-IBAN ?: {}", is_qr_iban(&raw));
     let _ = writeln!(

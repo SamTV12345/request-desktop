@@ -98,11 +98,19 @@ fn conversions(secs: i64) -> String {
 
 fn ttl(a: &Args) -> Result<String> {
     let secs = n(a, "seconds", 86_400);
+    // A cache entry cannot expire before it was made, and RFC 2181 says the same
+    // of a DNS record.
+    let table = |secs: i64| {
+        if secs < 0 {
+            bail!("a TTL cannot be negative");
+        }
+        Ok(conversions(secs))
+    };
     Ok([
-        section("From seconds", Ok(conversions(secs))),
+        section("From seconds", table(secs)),
         section(
             "From a written duration",
-            parse_duration_secs(s(a, "duration", "1d 2h 30m")).map(conversions),
+            parse_duration_secs(s(a, "duration", "1d 2h 30m")).and_then(table),
         ),
     ]
     .join("\n"))

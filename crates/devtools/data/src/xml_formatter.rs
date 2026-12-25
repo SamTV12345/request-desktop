@@ -2,7 +2,7 @@
 
 use crate::*;
 use crate::{Args, Category, Field, Kind, Tool, arg};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use std::fmt::Write as _;
 
 pub(crate) fn xml_formatter(args: &Args) -> Result<String> {
@@ -36,7 +36,10 @@ pub(crate) fn xml_formatter(args: &Args) -> Result<String> {
 
     use quick_xml::events::Event;
     loop {
-        match r.read_event().context("invalid XML")? {
+        match r
+            .read_event()
+            .map_err(|e| anyhow::anyhow!("invalid XML: {e}"))?
+        {
             Event::Start(e) => {
                 saw_element = true;
                 if let Some(p) = open.last_mut() {

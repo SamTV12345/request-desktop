@@ -49,7 +49,7 @@ pub(crate) fn ipv4_range_expander(args: &Args) -> Result<String> {
     );
     let r = calculate_cidr(start, end)?;
     // it-tools renders an old value / new value table with exactly these rows.
-    let mut out = String::from("                     old value  ->  new value\n");
+    let mut out = String::from("                          old value  ->  new value\n");
     for (label, old, new) in [
         ("Start address", start.to_string(), r.new_start.to_string()),
         ("End address", end.to_string(), r.new_end.to_string()),
@@ -60,7 +60,7 @@ pub(crate) fn ipv4_range_expander(args: &Args) -> Result<String> {
         ),
         ("CIDR", String::new(), r.new_cidr.clone()),
     ] {
-        let _ = writeln!(out, "{label:<18}  {old:>11}  ->  {new}");
+        let _ = writeln!(out, "{label:<18}  {old:>15}  ->  {new}");
     }
     Ok(out)
 }

@@ -4,27 +4,27 @@ use crate::*;
 use crate::{Args, Category, Field, Kind, Tool};
 use anyhow::{Result, anyhow, bail};
 
-/// it-tools' own (non-RFC) escaping: backslash-escape newlines and quotes, then
-/// wrap in quotes only when a comma is present. Hand-rolled rather than using
-/// the `csv` crate because the ported test vectors depend on exactly this.
+/// One cell, as RFC 4180 writes it: quoted when it holds a comma, a quote or a
+/// line break, with a quote inside doubled.
+///
+/// This used to be it-tools' own escaping, `\"` and a literal `\n`, which Excel,
+/// LibreOffice and every CSV library read as something else. An empty cell is
+/// what CSV has for `null`; the word would be a string.
 pub(crate) fn csv_cell(v: Option<&serde_json::Value>) -> String {
-    let v = match v {
-        None => return String::new(),
-        Some(serde_json::Value::Null) => return "null".into(),
-        Some(v) => v,
-    };
     let s = match v {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
+        None | Some(serde_json::Value::Null) => return String::new(),
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
     };
-    let s = s
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('"', "\\\"");
-    if s.contains(',') {
-        format!("\"{s}\"")
+    csv_text(&s)
+}
+
+fn csv_text(s: &str) -> String {
+    // White space at the edge is legal bare, and trimmed by half the readers.
+    if s.contains([',', '"', '\n', '\r']) || s != s.trim() {
+        format!("\"{}\"", s.replace('"', "\"\""))
     } else {
-        s
+        s.to_string()
     }
 }
 
@@ -105,7 +105,11 @@ pub(crate) fn json_to_csv(args: &Args) -> Result<String> {
             }
         }
     }
-    let mut out = headers.join(",");
+    let mut out = headers
+        .iter()
+        .map(|h| csv_text(h))
+        .collect::<Vec<_>>()
+        .join(",");
     for cells in &flat {
         let by_key: std::collections::HashMap<&str, &serde_json::Value> =
             cells.iter().map(|(k, v)| (k.as_str(), v)).collect();
@@ -152,7 +156,7 @@ mod tests {
         );
         assert_eq!(
             ok("json-to-csv", &[("input", r#"[{"a":null,"b":2}]"#)]),
-            "a,b\nnull,2"
+            "a,b\n,2"
         );
         assert_eq!(
             ok("json-to-csv", &[("input", r#"[{"b":2},{"b":3}]"#)]),
@@ -170,7 +174,7 @@ mod tests {
                 "json-to-csv",
                 &[("input", r#"[{"a":"hello \"world\"","b":2}]"#)]
             ),
-            "a,b\nhello \\\"world\\\",2"
+            "a,b\n\"hello \"\"world\"\"\",2"
         );
         assert_eq!(ok("json-to-csv", &[("input", "[]")]), "");
     }
@@ -209,7 +213,7 @@ mod tests {
         // A table inside a cell has no CSV spelling, so it stays JSON text.
         assert_eq!(
             ok("json-to-csv", &[("input", r#"[{"a":[{"b":1}]}]"#)]),
-            "a\n[{\\\"b\\\":1}]"
+            "a\n\"[{\"\"b\"\":1}]\""
         );
         // An object with no keys is a row with no columns.
         assert_eq!(ok("json-to-csv", &[("input", "{}")]), "\n");
