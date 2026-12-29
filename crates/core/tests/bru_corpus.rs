@@ -1321,14 +1321,14 @@ fn content_type_extraction() {
         Body::MultipartForm(f) => assert_eq!(f[0].content_type, None),
         other => panic!("{other:?}"),
     }
-    // An empty content type extracts as an empty string, and serialize then
-    // drops the annotation entirely.
+    // An empty content type extracts as an empty string and is written back, or
+    // saving the file would change the part.
     let r = parse("post {\n  url: u\n  body: multipartForm\n}\n\nbody:multipart-form {\n  a: v @contentType()\n}\n").unwrap();
     match &r.body {
         Body::MultipartForm(f) => assert_eq!(f[0].content_type.as_deref(), Some("")),
         other => panic!("{other:?}"),
     }
-    assert!(!serialize(&r).contains("@contentType"));
+    assert_eq!(parse(&serialize(&r)).unwrap(), r);
 }
 
 #[test]
