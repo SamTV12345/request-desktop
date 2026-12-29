@@ -30,10 +30,7 @@ struct Block {
 /// Splits a `.bru` file into its top level blocks. Errors on anything that is
 /// not a block header or on a block that is never closed.
 fn split_blocks(src: &str) -> Result<Vec<Block>> {
-    let lines: Vec<&str> = src
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .collect();
+    let lines: Vec<&str> = src.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -108,7 +105,6 @@ struct Pair {
     /// Still carries a leading `~` when the entry is disabled.
     key: String,
     value: String,
-    content_type: Option<String>,
 }
 
 impl Pair {
@@ -168,12 +164,12 @@ fn parse_dict_inner(body: &str, assert: bool) -> Vec<Pair> {
             }
             _ => (String::new(), rest),
         };
-        let mut value;
+        let value;
         if let Some(after) = rest.strip_prefix("'''") {
             let (v, next) = read_multiline(&lines, i, after);
             value = format!("{prefix}{v}");
             i = next;
-        } else if rest.starts_with('[') {
+        } else if opens_list(rest) && lines[i + 1..].iter().any(|l| l.trim() == "]") {
             let mut items = Vec::new();
             i += 1;
             while i < lines.len() && lines[i].trim() != "]" {
@@ -184,17 +180,12 @@ fn parse_dict_inner(body: &str, assert: bool) -> Vec<Pair> {
                 i += 1;
             }
             i += 1;
-            value = format!("{prefix}{}", items.join(","));
+            value = format!("{prefix}{}", without_quotes(&items.join(",")));
         } else {
             value = format!("{prefix}{}", rest.trim());
             i += 1;
         }
-        let content_type = extract_content_type(&mut value);
-        out.push(Pair {
-            key,
-            value,
-            content_type,
-        });
+        out.push(Pair { key, value });
     }
     out
 }
@@ -256,7 +247,7 @@ fn read_multiline(lines: &[&str], start: usize, after: &str) -> (String, usize) 
         // Opened and closed on the same line.
         let mut v = after[..idx].to_string();
         v.push_str(&after[idx + 3..]);
-        return (v.trim().to_string(), start + 1);
+        return (without_quotes(&v), start + 1);
     }
     let mut content = Vec::new();
     let mut i = start + 1;
@@ -282,7 +273,23 @@ fn read_multiline(lines: &[&str], start: usize, after: &str) -> (String, usize) 
         }
         v.push_str(tail.trim());
     }
-    (v, i)
+    (without_quotes(&v), i)
+}
+
+/// `tags: [` with one item per line below it. `ids: [1,2]` is an ordinary value:
+/// taken for a list it would swallow every line up to the next `]`.
+fn opens_list(v: &str) -> bool {
+    v.starts_with('[') && !v.contains(']')
+}
+
+/// `v` without `'''` in front: the format has no way to write such a value, it
+/// would open a multiline block.
+fn without_quotes(v: &str) -> String {
+    let mut v = v.trim();
+    while let Some(rest) = v.strip_prefix("'''") {
+        v = rest.trim_start();
+    }
+    v.to_string()
 }
 
 fn strip_upto(line: &str, n: usize) -> &str {
@@ -297,13 +304,33 @@ fn strip_upto(line: &str, n: usize) -> &str {
     &line[cut..]
 }
 
-/// Pulls a trailing ` @contentType(...)` off a value.
+/// Pulls a trailing ` @contentType(...)` off the value of a body part. Only there
+/// does it mean something; a header or a form field may simply end like that.
 fn extract_content_type(value: &mut String) -> Option<String> {
+    take_content_type(value).filter(|ct| !ct.is_empty())
+}
+
+/// The other direction. A value that itself ends like a content type gets an
+/// empty one behind it, or its own end would be taken for one.
+fn content_type_str(value: &str, ct: &str) -> String {
+    if ct.is_empty() && !value.contains("@contentType(") {
+        String::new()
+    } else {
+        format!(" @contentType({ct})")
+    }
+}
+
+fn take_content_type(value: &mut String) -> Option<String> {
     let v = value.trim_end();
     if !v.ends_with(')') {
         return None;
     }
     let idx = v.rfind("@contentType(")?;
+    // `@file(@contentType()` is a file with an odd name, not half of one.
+    let before = v[..idx].trim_end();
+    if before.starts_with("@file(") && !before.ends_with(')') {
+        return None;
+    }
     let inner = &v[idx + "@contentType(".len()..v.len() - 1];
     if inner.contains(')') {
         return None;
@@ -342,9 +369,10 @@ fn indent(s: &str) -> String {
         .join("\n")
 }
 
-/// Mirrors `getValueString`: multiline values get wrapped in `'''`.
+/// Mirrors `getValueString`: multiline values get wrapped in `'''`. So does one
+/// that starts like a list, which would swallow every line up to the next `]`.
 fn value_str(v: &str) -> String {
-    if v.contains('\n') {
+    if v.contains('\n') || opens_list(v) {
         format!("'''\n{}\n'''", indent(v))
     } else {
         v.to_string()
@@ -365,10 +393,10 @@ fn key_str(k: &str) -> String {
     };
     // `\` has to be escaped too, and has to force quoting: `split_key` treats it
     // as the escape character, so an unescaped one would come back changed.
-    if [':', '"', '{', '}', ' ', '\\']
-        .iter()
-        .any(|c| name.contains(*c))
-    {
+    // Whitespace of any kind would be trimmed off, and an `@` in front makes the
+    // line an annotation, which is skipped.
+    let quote = |c: char| matches!(c, ':' | '"' | '{' | '}' | '\\') || c.is_whitespace();
+    if name.contains(quote) || name.starts_with('@') {
         format!(
             "{prefix}\"{}\"",
             name.replace('\\', "\\\\").replace('"', "\\\"")
@@ -452,7 +480,15 @@ pub fn parse(src: &str) -> Result<Request> {
                     req.seq = s.value.trim().parse().unwrap_or(1);
                 }
                 if let Some(t) = find(&pairs, "tags") {
-                    req.extra.insert("meta.tags".into(), t.value.clone());
+                    // The file has one tag per line, so an empty one is no tag, and
+                    // a `]` would end the list.
+                    let tags: Vec<&str> = t
+                        .value
+                        .split([',', '\n'])
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty() && *t != "]" && !t.starts_with("'''"))
+                        .collect();
+                    req.extra.insert("meta.tags".into(), tags.join(","));
                 }
                 // Unknown meta keys are stored in extra so a parse -> serialize
                 // round trip does not silently drop them.
@@ -528,10 +564,11 @@ pub fn parse(src: &str) -> Result<Request> {
                 let pairs = parse_dict(body);
                 let p = pairs.iter().find(|p| p.enabled()).or(pairs.first());
                 let (path, content_type) = match p {
-                    Some(p) => (
-                        file_ref(&p.value),
-                        p.content_type.clone().unwrap_or_default(),
-                    ),
+                    Some(p) => {
+                        let mut path = p.value.clone();
+                        let content_type = extract_content_type(&mut path);
+                        (file_ref(&path), content_type.unwrap_or_default())
+                    }
                     None => (String::new(), String::new()),
                 };
                 bodies.push(("file".into(), Body::File { path, content_type }));
@@ -679,7 +716,9 @@ fn take_auth(req: &mut Request, auths: &[(String, Vec<Pair>)]) -> Auth {
     }
 }
 
-fn multipart_field(p: Pair) -> MultipartField {
+fn multipart_field(mut p: Pair) -> MultipartField {
+    // `@contentType()` is kept as `Some("")`: it is in the file.
+    let content_type = take_content_type(&mut p.value);
     let file_path = if p.value.starts_with("@file(") && p.value.ends_with(')') {
         Some(file_ref(&p.value))
     } else {
@@ -693,7 +732,7 @@ fn multipart_field(p: Pair) -> MultipartField {
             p.value
         },
         file_path,
-        content_type: p.content_type,
+        content_type,
     }
 }
 
@@ -740,17 +779,21 @@ pub fn serialize(req: &Request) -> String {
         if let Some(suffix) = k.strip_prefix("meta.")
             && !["type", "tags"].contains(&suffix)
         {
-            s.push_str(&format!("  {suffix}: {v}\n"));
+            s.push_str(&format!("  {}: {}\n", key_str(suffix), field_str(v)));
         }
     }
     s.push_str("}\n\n");
 
-    if !req.method.is_empty() {
+    // `http { url: … }` without a method is unfinished, not empty: keep it.
+    if !req.method.is_empty()
+        || !req.url.is_empty()
+        || req.extra.keys().any(|k| k.starts_with("http."))
+    {
         let verb = req.method.to_lowercase();
         if VERBS.contains(&verb.as_str()) {
             s.push_str(&format!("{verb} {{\n"));
         } else {
-            s.push_str(&format!("http {{\n  method: {verb}\n"));
+            s.push_str(&format!("http {{\n  method: {}\n", field_str(&verb)));
         }
         s.push_str(&format!("  url: {}\n", field_str(&req.url)));
         if let Some(m) = req.extra.get("http.body") {
@@ -764,7 +807,7 @@ pub fn serialize(req: &Request) -> String {
             if let Some(suffix) = k.strip_prefix("http.")
                 && !["body", "auth"].contains(&suffix)
             {
-                s.push_str(&format!("  {suffix}: {v}\n"));
+                s.push_str(&format!("  {}: {}\n", key_str(suffix), field_str(v)));
             }
         }
         s.push_str("}\n\n");
@@ -777,7 +820,7 @@ pub fn serialize(req: &Request) -> String {
     push_pairs(&mut s, "headers", &req.headers);
 
     if let Some(mode) = req.extra.get("auth.mode") {
-        s.push_str(&format!("auth {{\n  mode: {mode}\n}}\n\n"));
+        s.push_str(&format!("auth {{\n  mode: {}\n}}\n\n", field_str(mode)));
     }
     match &req.auth {
         Auth::None | Auth::Inherit => {}
@@ -831,7 +874,9 @@ pub fn serialize(req: &Request) -> String {
         }
     }
     for (k, v) in &req.extra {
-        if k.starts_with("auth:") && !k.contains('.') {
+        // The leftover oauth2 fields went out with their block above.
+        let field = matches!(req.auth, Auth::OAuth2(_)) && k.starts_with("auth:oauth2.");
+        if k.starts_with("auth:") && !field {
             push_raw(&mut s, k, v);
         }
     }
@@ -851,10 +896,10 @@ pub fn serialize(req: &Request) -> String {
                         Some(p) => format!("@file({p})"),
                         None => value_str(&f.value),
                     };
-                    let ct = match &f.content_type {
-                        Some(c) if !c.is_empty() => format!(" @contentType({c})"),
-                        _ => String::new(),
-                    };
+                    let ct = f
+                        .content_type
+                        .as_ref()
+                        .map_or(String::new(), |c| format!(" @contentType({c})"));
                     format!("{}: {value}{ct}", key_str(&f.name))
                 })
                 .collect();
@@ -865,11 +910,7 @@ pub fn serialize(req: &Request) -> String {
             push_text(&mut s, "body:graphql:vars", variables);
         }
         Body::File { path, content_type } => {
-            let ct = if content_type.is_empty() {
-                String::new()
-            } else {
-                format!(" @contentType({content_type})")
-            };
+            let ct = content_type_str(path, content_type);
             push_raw(
                 &mut s,
                 "body:file",
@@ -1647,5 +1688,31 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["first", "second"]);
+    }
+
+    /// Found by the nightly fuzz run: each of these was changed by one save.
+    #[test]
+    fn what_the_fuzzer_found_survives_a_save() {
+        for src in [
+            // Unknown fields and modes over several lines, or with odd names.
+            "meta {\n  note: '''\n    one\n    two: 2\n  '''\n}\n",
+            "get {\n  url: u\n  \"a b\": '''\n    x\n    y\n  '''\n}\n",
+            "auth {\n  mode: '''\n    a\n    b\n  '''\n}\n",
+            // A request without a method yet, an auth kind with a dot.
+            "http {\n  url: u\n}\n",
+            "auth:my.kind {\n  a: b\n}\n",
+            // A value that only looks like a list, a header ending in a marker.
+            "headers {\n  a: [1,2]\n  b: c\n}\n\nassert {\n  x: eq 1\n}\n",
+            "headers {\n  a: b @contentType(c)\n}\n",
+            "get {\n  url: u\n  body: file\n}\n\nbody:file {\n  file: @file()@contentType()\n}\n",
+            "tests {\n  a\r\r\n}\n",
+        ] {
+            let first = parse(src).unwrap();
+            let text = serialize(&first);
+            assert_eq!(parse(&text).unwrap(), first, "{src}\n---\n{text}");
+        }
+        let r = parse("headers {\n  a: [1,2]\n  b: c\n}\n").unwrap();
+        assert_eq!(r.headers.len(), 2);
+        assert!(serialize(&r).contains("  a: [1,2]\n"));
     }
 }

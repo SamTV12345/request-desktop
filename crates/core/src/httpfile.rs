@@ -81,25 +81,23 @@ pub fn parse_with_vars(src: &str) -> Result<(Vec<Request>, Decls)> {
 /// error can say where it happened.
 fn split_blocks(src: &str) -> Vec<(Option<String>, Vec<&str>, usize)> {
     let mut blocks: Vec<(Option<String>, Vec<&str>, usize)> = vec![(None, Vec::new(), 1)];
-    // Track whether we are inside a `{% ... %}` pre-request handler script (`< {%`)
-    // so that a bare `###` inside the script body is not treated as a separator.
-    // Post-response handlers (`> {%`) are handled after the request line in
-    // parse_block and are not tracked here.
+    // Inside a `< {% ... %}` or `> {% ... %}` handler nothing separates requests:
+    // a `###` there is script text.
     let mut in_handler = false;
     for (n, line) in src.lines().enumerate() {
+        // `lines` takes one `\r` off. A file with more of them would lose another
+        // one every time it is saved.
+        let line = line.trim_end_matches('\r');
         let t = line.trim_start();
         if in_handler {
             blocks.last_mut().unwrap().1.push(line);
-            in_handler = t.find("%}").is_none();
+            in_handler = !line.contains("%}");
             continue;
         }
-        // A line that starts with `< {%` opens a pre-request inline handler;
-        // the rest up to `%}` is script body, not something to split on.
-        // Post-response handlers (`> {%`) are not tracked here because
-        // `parse_block` processes them after the request line.
-        if t.starts_with("< {%") {
+        if is_inline_script(t, '<') || is_inline_script(t, '>') {
             blocks.last_mut().unwrap().1.push(line);
-            in_handler = t.find("%}").is_none();
+            // Behind the opening `{%`, or `{%}` would count as closed.
+            in_handler = !t[t.find("{%").unwrap() + 2..].contains("%}");
             continue;
         }
         if t.starts_with("###") {
@@ -192,6 +190,12 @@ fn parse_block(
     // --- request line ---
     let req_line = i;
     let first = lines[i].trim();
+    if is_trailer(first) {
+        bail!(
+            "{first:?} at {} belongs below a request, but there is none above it",
+            loc(base, i, idx, &name)
+        );
+    }
     if is_header_line(first) {
         bail!(
             "expected a request line, got header-ish {first:?} at {}",
@@ -462,10 +466,18 @@ fn parse_multipart(text: &str, ctype: &str, where_: &str) -> Result<Body> {
             .to_string()
     });
     let boundary = match (boundary_of(ctype), in_body) {
-        (Some(declared), Some(used)) if declared != used => bail!(
-            "multipart boundary mismatch at {where_}: Content-Type declares \
+        // Not `declared != used`: a boundary may itself start or end with dashes,
+        // which `used` has lost.
+        (Some(declared), Some(used))
+            if !text
+                .lines()
+                .any(|l| l.trim().starts_with(&format!("--{declared}"))) =>
+        {
+            bail!(
+                "multipart boundary mismatch at {where_}: Content-Type declares \
              `{declared}` but the body is delimited by `--{used}`"
-        ),
+            )
+        }
         (Some(declared), _) => declared,
         (None, Some(used)) => used,
         (None, None) => bail!(
@@ -566,7 +578,11 @@ fn is_header_line(t: &str) -> bool {
     let Some((k, v)) = t.split_once(':') else {
         return false;
     };
-    !k.is_empty() && strip_placeholders(k).chars().all(is_token_char) && !v.starts_with("//")
+    // `&page=2` continues the URL above; no header is called that.
+    !k.is_empty()
+        && !k.starts_with('&')
+        && strip_placeholders(k).chars().all(is_token_char)
+        && !v.starts_with("//")
 }
 
 /// `s` with every `{{…}}` span removed, so the rest can be charset-checked.
@@ -590,15 +606,17 @@ fn strip_placeholders(s: &str) -> String {
 /// Spaces and tabs cannot survive a round trip through a whitespace-separated
 /// request line, so they are encoded rather than silently dropped.
 fn encode_url_whitespace(url: &str) -> String {
-    if !url.contains([' ', '\t']) {
+    if !url.contains(char::is_whitespace) {
         return url.to_string();
     }
     let mut out = String::with_capacity(url.len());
     for c in url.chars() {
-        match c {
-            ' ' => out.push_str("%20"),
-            '\t' => out.push_str("%09"),
-            _ => out.push(c),
+        if c.is_whitespace() {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        } else {
+            out.push(c);
         }
     }
     out
@@ -636,6 +654,7 @@ fn is_trailer(t: &str) -> bool {
         || t.starts_with("< ")
         || t.starts_with("<@")
         || t == "<"
+        || is_inline_script(t, '<')
 }
 
 fn is_inline_script(t: &str, sigil: char) -> bool {
@@ -976,6 +995,8 @@ fn body_text(r: &Request) -> String {
         }
         Body::File { path, .. } => match r.extra.get(K_BODY_FILE_ENC) {
             Some(enc) => format!("<@ {enc} {path}"),
+            // `< {%` would open a script.
+            None if path.starts_with("{%") => format!("<@ {path}"),
             None => format!("< {path}"),
         },
         Body::MultipartForm(fields) => {
@@ -1667,5 +1688,26 @@ Content-Type: application/json
             seen += 1;
         }
         assert!(seen >= 3, "expected at least 3 fixtures, found {seen}");
+    }
+
+    /// Found by the nightly fuzz run.
+    #[test]
+    fn what_the_fuzzer_found_survives_a_save() {
+        // A `###` in a response script separates nothing.
+        let r = one("GET https://x.test/\n\n> {%\n### login\nclient.log(1)\n%}\n");
+        assert_eq!(
+            r.post_response_script.as_deref(),
+            Some("### login\nclient.log(1)")
+        );
+        for src in [
+            "GET https://x.test/\n\n> {%\n### login\nclient.log(1)\n%}\n\n### b\nGET https://y.test/\n",
+            "POST https://x.test/\nContent-Type: application/json\n\n{\r\r\r\n}\n",
+            "POST https://x.test/\n\n<@ {%\n",
+            "POST https://x.test/\nContent-Type: multipart/form-data; boundary=-\n\n---\nContent-Disposition: form-data; name=\"a\"\n\nb\n-----\n",
+        ] {
+            roundtrip(src);
+        }
+        // A script where the request should be is named as such.
+        assert!(parse("> {%\nx\n%}\n").is_err());
     }
 }

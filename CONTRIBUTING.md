@@ -36,7 +36,7 @@ drive the app's real loader instead of a copy of it; everything else in
 # All from the repo root.
 cargo fmt --all --check                             # formatting
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                              # 964 tests
+cargo test --workspace                              # 966 tests
 cargo build -p request-pilot                        # gpui app compiles + links
 cargo deny check                                    # advisories, bans, licenses
 ```
@@ -168,14 +168,14 @@ off the PR path — cargo-fuzz needs nightly and a full rebuild of every target.
 ### Every gate is green
 
 `fmt`, `clippy` (`-D warnings`, whole workspace, all targets) and
-`cargo test --workspace` (**964 tests**) all pass. There is no allow-list
+`cargo test --workspace` (**966 tests**) all pass. There is no allow-list
 hiding a lint and no failing assertion being tolerated, so any red you see is
 something you changed.
 
 ### What CI does not cover (deliberate tradeoff)
 
 The `test` matrix runs **only `rp-core` and `rp-devtools`** on all three
-platforms — 541 of the workspace's 964 tests. The 423 it skips are
+platforms — 543 of the workspace's 966 tests. The 423 it skips are
 `request-pilot` (247), `rp-mcp` (75), `rp-ui` (61) and `rp-store` (40). The
 release workflow does run `cargo test --workspace`, so a break in one of those
 four blocks a tag but not a merge.
