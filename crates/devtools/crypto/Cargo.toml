@@ -29,7 +29,7 @@ rp-devtools-common = { path = "../common" }
 rsa = { version = "0.9.10", features = ["sha2"] }
 serde_json.workspace = true
 # The digest generation `rsa` 0.9 signs with; sha2 below is the newer one.
-sha1 = { version = "0.10", features = ["oid"] }
+sha1 = { version = "0.11", features = ["oid"] }
 sha2 = "0.11.0"
 ulid = "3.0.0"
 urlencoding = "2.1.3"
